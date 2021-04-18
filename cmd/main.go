@@ -64,6 +64,97 @@ func main() {
 					}
 				}
 				conn.WriteInt(exist)
+			case "bitindexes":
+				if len(cmd.Args) <= 3 {
+					conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
+					return
+				}
+
+				key := string(cmd.Args[1])
+				args := cmd.Args[2:]
+
+				results := []int64{}
+
+				indexes, err := getIndexes(args)
+				if err != nil {
+					conn.WriteError("not ok")
+					return
+				}
+
+				v, ok := bitmap.Load(key)
+				if !ok {
+					conn.WriteInt64(int64(1))
+					return
+				} else {
+
+					rb, ok := v.(*roaring64.Bitmap)
+					if !ok {
+						conn.WriteError("not ok")
+						return
+					}
+
+					indexRB := roaring64.BitmapOf(indexes...)
+
+					index := int64(0)
+					i := rb.Iterator()
+					for i.HasNext() {
+						v := i.Next()
+						if indexRB.Contains(uint64(index)) {
+							results = append(results, int64(v))
+						} else {
+							results = append(results, -1)
+						}
+						index += 1
+					}
+				}
+
+				length := len(results)
+				conn.WriteArray(length)
+				for _, number := range results {
+					conn.WriteInt64(int64(number))
+				}
+			case "getbits":
+				if len(cmd.Args) <= 3 {
+					conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
+					return
+				}
+
+				key := string(cmd.Args[1])
+				args := cmd.Args[2:]
+
+				results := []int64{}
+
+				indexes, err := getIndexes(args)
+				if err != nil {
+					conn.WriteError("not ok")
+					return
+				}
+
+				v, ok := bitmap.Load(key)
+				if !ok {
+					conn.WriteInt64(int64(1))
+					return
+				} else {
+
+					rb, ok := v.(*roaring64.Bitmap)
+					if !ok {
+						conn.WriteError("not ok")
+						return
+					}
+					for _, number := range indexes {
+						exist := int64(0)
+						if rb.Contains(number) {
+							exist = 1
+						}
+						results = append(results, exist)
+					}
+				}
+
+				length := len(results)
+				conn.WriteArray(length)
+				for _, number := range results {
+					conn.WriteInt64(int64(number))
+				}
 			case "setbits":
 				if len(cmd.Args) <= 4 {
 					conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
