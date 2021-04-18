@@ -1,0 +1,16 @@
+# github.com/RoaringBitmap/roaring v0.6.0
+## explicit
+github.com/RoaringBitmap/roaring
+github.com/RoaringBitmap/roaring/internal
+github.com/RoaringBitmap/roaring/roaring64
+# github.com/mschoch/smat v0.0.0-20160514031455-90eadee771ae
+github.com/mschoch/smat
+# github.com/tidwall/btree v0.4.2
+github.com/tidwall/btree
+# github.com/tidwall/match v1.0.3
+github.com/tidwall/match
+# github.com/tidwall/redcon v1.4.1
+## explicit
+github.com/tidwall/redcon
+# github.com/willf/bitset v1.1.10
+github.com/willf/bitset
