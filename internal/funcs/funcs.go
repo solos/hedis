@@ -2,7 +2,6 @@ package funcs
 
 import (
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -83,10 +82,8 @@ func Bitseq(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 		}
 
 		length := int64(rb.GetCardinality())
-		fmt.Println("length")
-		fmt.Println(length)
 
-		seqBitmap, err := GetSeqBitmap(sets, length+1)
+		seqBitmap, err := GetSeqBitmap(sets, length)
 		if err != nil {
 			conn.WriteError("get seq bitmap not ok")
 			return
@@ -126,10 +123,6 @@ func GetSeqBitmap(seqSet *seqset.SeqSet, max int64) (*roaring64.Bitmap, error) {
 	for _, seq := range sets {
 		start := int64(seq.Start)
 		stop := int64(seq.Stop)
-		fmt.Println("start")
-		fmt.Println(start)
-		fmt.Println("stop")
-		fmt.Println(stop)
 		if stop == 0 {
 			stop = max
 		}
@@ -147,7 +140,7 @@ func GetSeqBitmap(seqSet *seqset.SeqSet, max int64) (*roaring64.Bitmap, error) {
 }
 
 func Setbits(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
-	if len(cmd.Args) <= 4 {
+	if len(cmd.Args) < 4 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
 	}
