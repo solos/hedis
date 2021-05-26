@@ -622,10 +622,15 @@ func Bitand(rb *roaring64.Bitmap, andRb *roaring64.Bitmap, count int64) []int64 
 	newrb.And(andRb)
 
 	results := []int64{}
+	n := int64(1)
 	i := newrb.Iterator()
 	for i.HasNext() {
 		value := int64(i.Next())
 		results = append(results, value)
+		if n == count {
+			return results
+		}
+		n += 1
 	}
 	return results
 }
@@ -690,10 +695,15 @@ func Bitor(rb *roaring64.Bitmap, orRb *roaring64.Bitmap, count int64) []int64 {
 	newrb.Or(orRb)
 
 	results := []int64{}
+	n := int64(1)
 	i := newrb.Iterator()
 	for i.HasNext() {
 		value := int64(i.Next())
 		results = append(results, value)
+		if n == count {
+			return results
+		}
+		n += 1
 	}
 	return results
 }
@@ -764,10 +774,15 @@ func Bitnot(rb *roaring64.Bitmap, notRb *roaring64.Bitmap, count int64) []int64 
 	nnrb.Xor(newrb)
 
 	results := []int64{}
+	n := int64(1)
 	i := nnrb.Iterator()
 	for i.HasNext() {
 		value := int64(i.Next())
 		results = append(results, value)
+		if n == count {
+			return results
+		}
+		n += 1
 	}
 	return results
 }
