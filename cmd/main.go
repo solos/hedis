@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"log"
 	"strings"
 	"sync"
@@ -39,6 +38,26 @@ func main() {
 				index := getDBIndex(conn)
 				bitmap := &bitmaps[index]
 				funcs.Bitindexes(conn, cmd, bitmap)
+			case "bitindexof":
+				index := getDBIndex(conn)
+				bitmap := &bitmaps[index]
+				funcs.BitIndexOf(conn, cmd, bitmap)
+			case "bitand":
+				index := getDBIndex(conn)
+				bitmap := &bitmaps[index]
+				funcs.BitAnd(conn, cmd, bitmap)
+			case "bitor":
+				index := getDBIndex(conn)
+				bitmap := &bitmaps[index]
+				funcs.BitOr(conn, cmd, bitmap)
+			case "bitnot":
+				index := getDBIndex(conn)
+				bitmap := &bitmaps[index]
+				funcs.BitNot(conn, cmd, bitmap)
+			case "bitcount":
+				index := getDBIndex(conn)
+				bitmap := &bitmaps[index]
+				funcs.Bitcount(conn, cmd, bitmap)
 			case "bitseq":
 				index := getDBIndex(conn)
 				bitmap := &bitmaps[index]
@@ -48,8 +67,6 @@ func main() {
 				bitmap := &bitmaps[index]
 				funcs.Getbits(conn, cmd, bitmap)
 			case "setbits":
-				fmt.Println("set bits")
-				fmt.Println(cmd.Args)
 				index := getDBIndex(conn)
 				bitmap := &bitmaps[index]
 				funcs.Setbits(conn, cmd, bitmap)

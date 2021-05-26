@@ -49,11 +49,13 @@ func TestGetSeqBitmap(t *testing.T) {
 		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{1, 2}, seqset.Seq{3, 4}}},
 		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{1, 2}, seqset.Seq{5, 0}}},
 		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{5, 0}}},
+		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{7, 10}}},
 		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{5, 5}}},
 	}
 
 	maxList := []int64{
 		5,
+		10,
 		10,
 		10,
 		10,
@@ -63,6 +65,7 @@ func TestGetSeqBitmap(t *testing.T) {
 		roaring64.BitmapOf(1, 2, 3, 4),
 		roaring64.BitmapOf(1, 2, 5, 6, 7, 8, 9, 10),
 		roaring64.BitmapOf(5, 6, 7, 8, 9, 10),
+		roaring64.BitmapOf(7, 8, 9, 10),
 		roaring64.BitmapOf(5),
 	}
 
@@ -80,6 +83,234 @@ func TestGetSeqBitmap(t *testing.T) {
 		if actual.String() != expected.String() {
 			//if actual != expected {
 			t.Errorf("GetSeqBitmap(%v, %d) = %v; expected %v", seqset, max, actual, expected)
+		}
+	}
+
+}
+
+func TestBitcount(t *testing.T) {
+	rbList := []*roaring64.Bitmap{
+		roaring64.BitmapOf(0, 1),
+		roaring64.BitmapOf(1, 2, 3, 4, 5, 100, 1000),
+		roaring64.BitmapOf(5, 100, 1000, 10000),
+		roaring64.BitmapOf(1000, 1002, 1003, 1004, 1005, 1006),
+		roaring64.BitmapOf(1, 1002, 1003, 1004, 1005, 1006),
+	}
+
+	seqRbList := [][]int64{
+		[]int64{1, -1},
+		[]int64{1, 2},
+		[]int64{2, 3},
+		[]int64{1000, 1006},
+		[]int64{0, -1},
+	}
+
+	hasRanges := []bool{
+		true,
+		true,
+		true,
+		true,
+		true,
+	}
+
+	expectedList := []int64{
+		0,
+		2,
+		2,
+		0,
+		6,
+	}
+
+	for i, _ := range rbList {
+		rb := rbList[i]
+		seqRb := seqRbList[i]
+		expected := expectedList[i]
+		hasRange := hasRanges[i]
+		start := seqRb[0]
+		end := seqRb[1]
+		actual := BitCount(rb, hasRange, start, end)
+		if actual != expected {
+			//if actual != expected {
+			t.Errorf("BitCount(%v, %t, %d, %d) = %d; expected %d", rb, hasRange, start, end, actual, expected)
+		}
+	}
+
+}
+
+func TestBitindexof(t *testing.T) {
+
+	rbList := []*roaring64.Bitmap{
+		roaring64.BitmapOf(0, 1),
+		roaring64.BitmapOf(1, 2, 3, 4, 5, 100, 1000),
+		roaring64.BitmapOf(5, 100, 1000, 10000),
+		roaring64.BitmapOf(1000, 1002, 1003, 1004, 1005, 1006),
+		roaring64.BitmapOf(1, 1002, 1003, 1004, 1005, 1006),
+	}
+
+	numberList := []int64{
+		1,
+		100,
+		5,
+		1002,
+		1006,
+	}
+
+	expectedList := []int64{
+		2,
+		6,
+		1,
+		2,
+		6,
+	}
+
+	for i, _ := range rbList {
+		rb := rbList[i]
+		expected := expectedList[i]
+		number := numberList[i]
+		actual := Bitindexof(rb, number)
+		if actual != expected {
+			t.Errorf("Bitindexof(%v, %d) = %d; expected %d", rb, number, actual, expected)
+		}
+	}
+
+}
+
+func TestBitand(t *testing.T) {
+
+	rbList := []*roaring64.Bitmap{
+		roaring64.BitmapOf(0, 1),
+		roaring64.BitmapOf(1, 2, 3, 4, 5, 100, 1000),
+		roaring64.BitmapOf(5, 100, 1000, 10000),
+		roaring64.BitmapOf(1000, 1002, 1003, 1004, 1005, 1006),
+		roaring64.BitmapOf(1, 1002, 1003, 1004, 1005, 1006),
+	}
+
+	andRbList := []*roaring64.Bitmap{
+		roaring64.BitmapOf(1, 3),
+		roaring64.BitmapOf(3, 4, 5, 100, 1000),
+		roaring64.BitmapOf(10000, 1000003),
+		roaring64.BitmapOf(1000, 1006),
+		roaring64.BitmapOf(1, 1005, 1006, 1008),
+	}
+
+	numberList := []int64{
+		1,
+		100,
+		5,
+		1002,
+		1006,
+	}
+
+	expectedList := [][]int64{
+		[]int64{1},
+		[]int64{3, 4, 5, 100, 1000},
+		[]int64{10000},
+		[]int64{1000, 1006},
+		[]int64{1, 1005, 1006},
+	}
+
+	for i, _ := range rbList {
+		rb := rbList[i]
+		andRb := andRbList[i]
+		expected := expectedList[i]
+		number := numberList[i]
+		actual := Bitand(rb, andRb, number)
+		if fmt.Sprint(actual) != fmt.Sprint(expected) {
+			t.Errorf("Bitand(%v, %v, %d) = %v; expected %v", rb, andRb, number, actual, expected)
+		}
+	}
+
+}
+
+func TestBitor(t *testing.T) {
+
+	rbList := []*roaring64.Bitmap{
+		roaring64.BitmapOf(0, 1),
+		roaring64.BitmapOf(1, 2, 3, 4, 5, 100, 1000),
+		roaring64.BitmapOf(5, 100, 1000, 10000),
+		roaring64.BitmapOf(1000, 1002, 1003, 1004, 1005, 1006),
+		roaring64.BitmapOf(1, 1002, 1003, 1004, 1005, 1006),
+	}
+
+	orRbList := []*roaring64.Bitmap{
+		roaring64.BitmapOf(1, 3),
+		roaring64.BitmapOf(3, 4, 5, 100, 1000),
+		roaring64.BitmapOf(10000, 1000003),
+		roaring64.BitmapOf(1000, 1006),
+		roaring64.BitmapOf(1, 1005, 1006, 1008),
+	}
+
+	numberList := []int64{
+		1,
+		100,
+		5,
+		1002,
+		1006,
+	}
+
+	expectedList := [][]int64{
+		[]int64{0, 1, 3},
+		[]int64{1, 2, 3, 4, 5, 100, 1000},
+		[]int64{5, 100, 1000, 10000, 1000003},
+		[]int64{1000, 1002, 1003, 1004, 1005, 1006},
+		[]int64{1, 1002, 1003, 1004, 1005, 1006, 1008},
+	}
+
+	for i, _ := range rbList {
+		rb := rbList[i]
+		orRb := orRbList[i]
+		expected := expectedList[i]
+		number := numberList[i]
+		actual := Bitor(rb, orRb, number)
+		if fmt.Sprint(actual) != fmt.Sprint(expected) {
+			t.Errorf("Bitor(%v, %v, %d) = %v; expected %v", rb, orRb, number, actual, expected)
+		}
+	}
+
+}
+
+func TestBitnot(t *testing.T) {
+
+	rbList := []*roaring64.Bitmap{
+		roaring64.BitmapOf(0, 1),
+		roaring64.BitmapOf(1, 2, 3, 4, 5, 100, 1000),
+		roaring64.BitmapOf(5, 100, 1000, 10000),
+		roaring64.BitmapOf(1000, 1002, 1003, 1004, 1005, 1006),
+		roaring64.BitmapOf(1, 1002, 1003, 1004, 1005, 1006),
+	}
+
+	notRbList := []*roaring64.Bitmap{
+		roaring64.BitmapOf(1, 3),
+		roaring64.BitmapOf(3, 4, 5, 100, 1000),
+		roaring64.BitmapOf(10000, 1000003),
+		roaring64.BitmapOf(1000, 1006),
+		roaring64.BitmapOf(1, 1005, 1006, 1008),
+	}
+
+	numberList := []int64{
+		1,
+		100,
+		5,
+		1002,
+		1006,
+	}
+
+	expectedList := [][]int64{
+		[]int64{0},
+		[]int64{1, 2},
+		[]int64{5, 100, 1000},
+		[]int64{1002, 1003, 1004, 1005},
+		[]int64{1002, 1003, 1004},
+	}
+
+	for i, _ := range rbList {
+		rb := rbList[i]
+		notRb := notRbList[i]
+		expected := expectedList[i]
+		number := numberList[i]
+		actual := Bitnot(rb, notRb, number)
+		if fmt.Sprint(actual) != fmt.Sprint(expected) {
+			t.Errorf("Bitnot(%v, %v, %d) = %v; expected %v", rb, notRb, number, actual, expected)
 		}
 	}
 
