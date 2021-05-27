@@ -611,6 +611,8 @@ func BitAnd(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 	}
 
 	list := Bitand(rb, andRb, count)
+	length := len(list)
+	conn.WriteArray(length)
 	for i := range list {
 		item := list[i]
 		conn.WriteInt64(item)
@@ -683,7 +685,9 @@ func BitOr(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 		return
 	}
 
-	list := Bitand(rb, orRb, count)
+	list := Bitor(rb, orRb, count)
+	length := len(list)
+	conn.WriteArray(length)
 	for i := range list {
 		item := list[i]
 		conn.WriteInt64(item)
@@ -757,6 +761,8 @@ func BitNot(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 	}
 
 	list := Bitnot(rb, notRb, count)
+	length := len(list)
+	conn.WriteArray(length)
 	for i := range list {
 		item := list[i]
 		conn.WriteInt64(item)
