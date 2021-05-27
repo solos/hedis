@@ -50,7 +50,7 @@ func TestGetSeqBitmap(t *testing.T) {
 		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{1, 2}, seqset.Seq{5, 0}}},
 		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{5, 0}}},
 		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{7, 10}}},
-		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{5, 5}}},
+		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{5, 5}, seqset.Seq{100, 105}}},
 	}
 
 	maxList := []int64{
@@ -66,7 +66,7 @@ func TestGetSeqBitmap(t *testing.T) {
 		roaring64.BitmapOf(1, 2, 5, 6, 7, 8, 9, 10),
 		roaring64.BitmapOf(5, 6, 7, 8, 9, 10),
 		roaring64.BitmapOf(7, 8, 9, 10),
-		roaring64.BitmapOf(5),
+		roaring64.BitmapOf(5, 100, 101, 102, 103, 104, 105),
 	}
 
 	for i, _ := range seqsetList {

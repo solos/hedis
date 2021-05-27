@@ -73,7 +73,7 @@ func Bitseq(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 	v, ok := bitmap.Load(key)
 	if !ok {
-		conn.WriteInt64(int64(1))
+		conn.WriteArray(0)
 		return
 	} else {
 
@@ -127,6 +127,11 @@ func GetSeqBitmap(seqSet *seqset.SeqSet, max int64) (*roaring64.Bitmap, error) {
 	for _, seq := range sets {
 		start := int64(seq.Start)
 		stop := int64(seq.Stop)
+		if start == stop {
+			rb.Add(uint64(start))
+			continue
+		}
+
 		if stop == 0 {
 			stop = max
 		}
@@ -475,7 +480,7 @@ func Bitindexes(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 	v, ok := bitmap.Load(key)
 	if !ok {
-		conn.WriteInt64(int64(1))
+		conn.WriteError("key not exist")
 		return
 	} else {
 
