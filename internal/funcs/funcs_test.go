@@ -179,9 +179,11 @@ func TestBitand(t *testing.T) {
 
 	rbList := []*roaring64.Bitmap{
 		roaring64.BitmapOf(0, 1),
+		roaring64.BitmapOf(0, 1),
 		roaring64.BitmapOf(1, 2, 3, 4, 5, 100, 1000),
 		roaring64.BitmapOf(5, 100, 1000, 10000),
 		roaring64.BitmapOf(1000, 1002, 1003, 1004, 1005, 1006),
+		roaring64.BitmapOf(1, 1002, 1003, 1004, 1005, 1006),
 		roaring64.BitmapOf(1, 1002, 1003, 1004, 1005, 1006),
 		roaring64.BitmapOf(1, 1002, 1003, 1004, 1005, 1006),
 		roaring64.BitmapOf(1, 1002, 1003, 1004, 1005, 1006),
@@ -190,9 +192,11 @@ func TestBitand(t *testing.T) {
 
 	andRbList := []*roaring64.Bitmap{
 		roaring64.BitmapOf(1, 3),
+		roaring64.BitmapOf(1, 3),
 		roaring64.BitmapOf(3, 4, 5, 100, 1000),
 		roaring64.BitmapOf(10000, 1000003),
 		roaring64.BitmapOf(1000, 1006),
+		roaring64.BitmapOf(1, 1005, 1006, 1008),
 		roaring64.BitmapOf(1, 1005, 1006, 1008),
 		roaring64.BitmapOf(1, 1005, 1006, 1008),
 		roaring64.BitmapOf(1, 1005, 1006, 1008),
@@ -201,6 +205,7 @@ func TestBitand(t *testing.T) {
 
 	numberList := []int64{
 		1,
+		-1,
 		100,
 		5,
 		1002,
@@ -208,9 +213,11 @@ func TestBitand(t *testing.T) {
 		1,
 		2,
 		3,
+		-1,
 	}
 
 	expectedList := [][]int64{
+		[]int64{1},
 		[]int64{1},
 		[]int64{3, 4, 5, 100, 1000},
 		[]int64{10000},
@@ -219,6 +226,7 @@ func TestBitand(t *testing.T) {
 		[]int64{1},
 		[]int64{1, 1005},
 		[]int64{1, 1005, 1006},
+		[]int64{3},
 	}
 
 	for i, _ := range rbList {
@@ -238,9 +246,11 @@ func TestBitor(t *testing.T) {
 
 	rbList := []*roaring64.Bitmap{
 		roaring64.BitmapOf(0, 1),
+		roaring64.BitmapOf(0, 1),
 		roaring64.BitmapOf(1, 2, 3, 4, 5, 100, 1000),
 		roaring64.BitmapOf(5, 100, 1000, 10000),
 		roaring64.BitmapOf(1000, 1002, 1003, 1004, 1005, 1006),
+		roaring64.BitmapOf(1, 1002, 1003, 1004, 1005, 1006),
 		roaring64.BitmapOf(1, 1002, 1003, 1004, 1005, 1006),
 		roaring64.BitmapOf(1, 1002, 1003, 1004, 1005, 1006),
 		roaring64.BitmapOf(1, 1002, 1003, 1004, 1005, 1006),
@@ -248,9 +258,11 @@ func TestBitor(t *testing.T) {
 
 	orRbList := []*roaring64.Bitmap{
 		roaring64.BitmapOf(1, 3),
+		roaring64.BitmapOf(1, 3),
 		roaring64.BitmapOf(3, 4, 5, 100, 1000),
 		roaring64.BitmapOf(10000, 1000003),
 		roaring64.BitmapOf(1000, 1006),
+		roaring64.BitmapOf(1, 1005, 1006, 1008),
 		roaring64.BitmapOf(1, 1005, 1006, 1008),
 		roaring64.BitmapOf(1, 1005, 1006, 1008),
 		roaring64.BitmapOf(1, 1005, 1006, 1008),
@@ -258,22 +270,26 @@ func TestBitor(t *testing.T) {
 
 	numberList := []int64{
 		5,
+		-1,
 		100,
 		5,
 		1002,
 		1006,
 		3,
 		1,
+		-1,
 	}
 
 	expectedList := [][]int64{
 		[]int64{0, 1, 3},
+		[]int64{3},
 		[]int64{1, 2, 3, 4, 5, 100, 1000},
 		[]int64{5, 100, 1000, 10000, 1000003},
 		[]int64{1000, 1002, 1003, 1004, 1005, 1006},
 		[]int64{1, 1002, 1003, 1004, 1005, 1006, 1008},
 		[]int64{1, 1002, 1003},
 		[]int64{1},
+		[]int64{7},
 	}
 
 	for i, _ := range rbList {
@@ -293,9 +309,11 @@ func TestBitnot(t *testing.T) {
 
 	rbList := []*roaring64.Bitmap{
 		roaring64.BitmapOf(0, 1),
+		roaring64.BitmapOf(0, 1),
 		roaring64.BitmapOf(1, 2, 3, 4, 5, 100, 1000),
 		roaring64.BitmapOf(5, 100, 1000, 10000),
 		roaring64.BitmapOf(1000, 1002, 1003, 1004, 1005, 1006),
+		roaring64.BitmapOf(1, 1002, 1003, 1004, 1005, 1006),
 		roaring64.BitmapOf(1, 1002, 1003, 1004, 1005, 1006),
 		roaring64.BitmapOf(1, 1002, 1003, 1004, 1005, 1006),
 		roaring64.BitmapOf(1, 1002, 1003, 1004, 1005, 1006),
@@ -304,9 +322,11 @@ func TestBitnot(t *testing.T) {
 
 	notRbList := []*roaring64.Bitmap{
 		roaring64.BitmapOf(1, 3),
+		roaring64.BitmapOf(1, 3),
 		roaring64.BitmapOf(3, 4, 5, 100, 1000),
 		roaring64.BitmapOf(10000, 1000003),
 		roaring64.BitmapOf(1000, 1006),
+		roaring64.BitmapOf(1, 1005, 1006, 1008),
 		roaring64.BitmapOf(1, 1005, 1006, 1008),
 		roaring64.BitmapOf(1, 1005, 1006, 1008),
 		roaring64.BitmapOf(1, 1005, 1006, 1008),
@@ -315,6 +335,7 @@ func TestBitnot(t *testing.T) {
 
 	numberList := []int64{
 		1,
+		-1,
 		100,
 		5,
 		1002,
@@ -322,10 +343,12 @@ func TestBitnot(t *testing.T) {
 		5,
 		1,
 		2,
+		-1,
 	}
 
 	expectedList := [][]int64{
 		[]int64{0},
+		[]int64{1},
 		[]int64{1, 2},
 		[]int64{5, 100, 1000},
 		[]int64{1002, 1003, 1004, 1005},
@@ -333,6 +356,7 @@ func TestBitnot(t *testing.T) {
 		[]int64{1002, 1003, 1004},
 		[]int64{1002},
 		[]int64{1002, 1003},
+		[]int64{3},
 	}
 
 	for i, _ := range rbList {

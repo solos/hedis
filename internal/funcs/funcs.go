@@ -611,6 +611,7 @@ func BitAnd(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 	}
 
 	list := Bitand(rb, andRb, count)
+
 	length := len(list)
 	conn.WriteArray(length)
 	for i := range list {
@@ -629,6 +630,12 @@ func Bitand(rb *roaring64.Bitmap, andRb *roaring64.Bitmap, count int64) []int64 
 	newrb.And(andRb)
 
 	results := []int64{}
+	if count == -1 {
+		length := newrb.GetCardinality()
+		results = append(results, int64(length))
+		return results
+	}
+
 	n := int64(1)
 	i := newrb.Iterator()
 	for i.HasNext() {
@@ -704,6 +711,12 @@ func Bitor(rb *roaring64.Bitmap, orRb *roaring64.Bitmap, count int64) []int64 {
 	newrb.Or(orRb)
 
 	results := []int64{}
+	if count == -1 {
+		length := newrb.GetCardinality()
+		results = append(results, int64(length))
+		return results
+	}
+
 	n := int64(1)
 	i := newrb.Iterator()
 	for i.HasNext() {
@@ -785,6 +798,12 @@ func Bitnot(rb *roaring64.Bitmap, notRb *roaring64.Bitmap, count int64) []int64 
 	nnrb.Xor(newrb)
 
 	results := []int64{}
+	if count == -1 {
+		length := newrb.GetCardinality()
+		results = append(results, int64(length))
+		return results
+	}
+
 	n := int64(1)
 	i := nnrb.Iterator()
 	for i.HasNext() {
