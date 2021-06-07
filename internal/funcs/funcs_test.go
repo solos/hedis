@@ -137,6 +137,31 @@ func TestBitcount(t *testing.T) {
 
 }
 
+func TestSetBits(t *testing.T) {
+
+	list := [][]int64{
+		[]int64{1, 2, 3},
+		[]int64{1000, 2000, 3000},
+		[]int64{12, 2333, 333333},
+		[]int64{0, 2333, 333333},
+	}
+
+	expected := [][]int64{
+		[]int64{1, 2, 3},
+		[]int64{1000, 2000, 3000},
+		[]int64{12, 2333, 333333},
+		[]int64{0, 2333, 333333},
+	}
+
+	for i, _ := range list {
+		bits := list[i]
+		expect := expected[i]
+		//Setbits()
+		//todo
+	}
+
+}
+
 func TestBitindexof(t *testing.T) {
 
 	rbList := []*roaring64.Bitmap{

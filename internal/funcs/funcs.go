@@ -173,7 +173,7 @@ func Setbits(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 	key := string(cmd.Args[1])
 	value := string(cmd.Args[2])
-	args := cmd.Args[3:]
+	args := cmd.Args[2:]
 
 	switch value {
 	case "0":
@@ -586,7 +586,7 @@ func BitIndexOf(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 func BitIndexesOf(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
-	if len(cmd.Args) <= 3 {
+	if len(cmd.Args) < 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
 	}
