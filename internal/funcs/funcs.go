@@ -32,6 +32,23 @@ func getIndexes(args [][]byte) ([]uint64, error) {
 	return indexes, nil
 }
 
+func getValues(args [][]byte) ([]uint64, error) {
+	values := []uint64{}
+	for i := range args {
+		arg := strings.TrimSpace(string(args[i]))
+		if arg == "" {
+			continue
+		}
+		number, err := strconv.ParseUint(arg, 10, 64)
+		if err != nil {
+			//conn.WriteError("ERR wrong type of arguments for setbits '" + arg + "' command")
+			return values, err
+		}
+		values = append(values, number)
+	}
+	return values, nil
+}
+
 func SelectDB(conn redcon.Conn, cmd redcon.Command) {
 	if len(cmd.Args) != 2 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -459,7 +476,7 @@ func Get(conn redcon.Conn, cmd redcon.Command, m *sync.Map, em *sync.Map) {
 	}
 }
 
-func Bitindexes(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
+func BitOfIndexes(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 	if len(cmd.Args) <= 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -565,6 +582,78 @@ func BitIndexOf(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 	index := Bitindexof(rb, number)
 	conn.WriteInt64(index)
 	return
+}
+
+func BitIndexesOf(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
+
+	if len(cmd.Args) <= 3 {
+		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
+		return
+	}
+
+	key := string(cmd.Args[1])
+	args := cmd.Args[2:]
+
+	numbers, err := getValues(args)
+	if err != nil {
+		conn.WriteError("not ok")
+		return
+	}
+
+	values := []int64{}
+
+	v, ok := bitmap.Load(key)
+	if !ok {
+		conn.WriteError("key not exist")
+		return
+	} else {
+
+		rb, ok := v.(*roaring64.Bitmap)
+		if !ok {
+			conn.WriteError("not ok")
+			return
+		}
+
+		values = Bitindexesof(rb, numbers)
+	}
+
+	length := len(values)
+	conn.WriteArray(length)
+	for _, number := range values {
+		conn.WriteInt64(int64(number))
+	}
+}
+
+func Bitindexesof(rb *roaring64.Bitmap, numbers []uint64) []int64 {
+
+	results := []int64{}
+	if len(numbers) == 0 {
+		return results
+	}
+
+	numberRB := roaring64.BitmapOf(numbers...)
+	values := map[int64]int64{}
+
+	index := int64(1)
+	i := rb.Iterator()
+	for i.HasNext() {
+		v := i.Next()
+		if numberRB.Contains(uint64(v)) {
+			values[int64(v)] = index
+		}
+		index += 1
+	}
+
+	for _, v := range numbers {
+		number := int64(v)
+		if rank, ok := values[number]; ok {
+			results = append(results, rank)
+		} else {
+			results = append(results, -1)
+		}
+	}
+
+	return results
 }
 
 func BitAnd(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {

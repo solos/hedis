@@ -34,14 +34,18 @@ func main() {
 				index := getDBIndex(conn)
 				bitmap := &bitmaps[index]
 				funcs.Getbit(conn, cmd, bitmap)
-			case "bitindexes":
+			case "bitofindexes":
 				index := getDBIndex(conn)
 				bitmap := &bitmaps[index]
-				funcs.Bitindexes(conn, cmd, bitmap)
+				funcs.BitOfIndexes(conn, cmd, bitmap)
 			case "bitindexof":
 				index := getDBIndex(conn)
 				bitmap := &bitmaps[index]
 				funcs.BitIndexOf(conn, cmd, bitmap)
+			case "bitindexesof":
+				index := getDBIndex(conn)
+				bitmap := &bitmaps[index]
+				funcs.BitIndexesOf(conn, cmd, bitmap)
 			case "bitand":
 				index := getDBIndex(conn)
 				bitmap := &bitmaps[index]

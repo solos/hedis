@@ -175,6 +175,43 @@ func TestBitindexof(t *testing.T) {
 
 }
 
+func TestBitindexesof(t *testing.T) {
+
+	rbList := []*roaring64.Bitmap{
+		roaring64.BitmapOf(0, 1),
+		roaring64.BitmapOf(1, 2, 3, 4, 5, 100, 1000),
+		roaring64.BitmapOf(5, 100, 1000, 10000),
+		roaring64.BitmapOf(1000, 1002, 1003, 1004, 1005, 1006),
+		roaring64.BitmapOf(1, 1002, 1003, 1004, 1005, 1006),
+	}
+
+	numberList := [][]uint64{
+		[]uint64{1, 2},
+		[]uint64{2, 3, 5},
+		[]uint64{5, 1000, 1001},
+		[]uint64{1003, 1005, 1006},
+		[]uint64{1003, 1004, 1005},
+	}
+
+	expectedList := [][]int64{
+		[]int64{2, -1},
+		[]int64{2, 3, 5},
+		[]int64{1, 3, -1},
+		[]int64{3, 5, 6},
+		[]int64{3, 4, 5},
+	}
+
+	for i, _ := range rbList {
+		rb := rbList[i]
+		expected := expectedList[i]
+		numbers := numberList[i]
+		actual := Bitindexesof(rb, numbers)
+		if !reflect.DeepEqual(actual, expected) {
+			t.Errorf("Bitindexesof(%v, %v) = %v; expected %d", rb, numbers, actual, expected)
+		}
+	}
+}
+
 func TestBitand(t *testing.T) {
 
 	rbList := []*roaring64.Bitmap{
