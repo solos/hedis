@@ -1,4 +1,4 @@
-# github.com/RoaringBitmap/roaring v0.6.0
+# github.com/RoaringBitmap/roaring v0.7.2
 ## explicit
 github.com/RoaringBitmap/roaring
 github.com/RoaringBitmap/roaring/internal
@@ -7,6 +7,8 @@ github.com/RoaringBitmap/roaring/roaring64
 github.com/VictoriaMetrics/metrics
 # github.com/armon/go-metrics v0.0.0-20180917152333-f0300d1749da
 github.com/armon/go-metrics
+# github.com/bits-and-blooms/bitset v1.2.0
+github.com/bits-and-blooms/bitset
 # github.com/cockroachdb/errors v1.7.5
 github.com/cockroachdb/errors
 github.com/cockroachdb/errors/assert
@@ -28,6 +30,7 @@ github.com/cockroachdb/errors/withstack
 # github.com/cockroachdb/logtags v0.0.0-20190617123548-eb05cc24525f
 github.com/cockroachdb/logtags
 # github.com/cockroachdb/pebble v0.0.0-20210331181633-27fc006b8bfb
+## explicit
 github.com/cockroachdb/pebble
 github.com/cockroachdb/pebble/internal/arenaskl
 github.com/cockroachdb/pebble/internal/base
@@ -129,7 +132,7 @@ github.com/lni/goutils/syncutil
 github.com/lni/goutils/vfs
 # github.com/miekg/dns v1.1.26
 github.com/miekg/dns
-# github.com/mschoch/smat v0.0.0-20160514031455-90eadee771ae
+# github.com/mschoch/smat v0.2.0
 github.com/mschoch/smat
 # github.com/pkg/errors v0.9.1
 github.com/pkg/errors
@@ -151,8 +154,6 @@ github.com/tidwall/redcon
 github.com/valyala/fastrand
 # github.com/valyala/histogram v1.0.1
 github.com/valyala/histogram
-# github.com/willf/bitset v1.1.10
-github.com/willf/bitset
 # golang.org/x/crypto v0.0.0-20200622213623-75b288015ac9
 golang.org/x/crypto/ed25519
 golang.org/x/crypto/ed25519/internal/edwards25519
