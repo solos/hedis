@@ -677,7 +677,7 @@ func BitAnd(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 	v, ok := bitmap.Load(key)
 	if !ok {
-		conn.WriteInt64(int64(-1))
+		conn.WriteError("not ok")
 		return
 	}
 
@@ -689,7 +689,7 @@ func BitAnd(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 	andv, ok := bitmap.Load(andKey)
 	if !ok {
-		conn.WriteInt64(int64(-1))
+		conn.WriteError("not ok")
 		return
 	}
 
