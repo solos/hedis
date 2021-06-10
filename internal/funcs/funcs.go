@@ -3,7 +3,7 @@ package funcs
 import (
 	"bytes"
 	"errors"
-	//"fmt"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
