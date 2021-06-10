@@ -96,7 +96,8 @@ func Bitseq(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 		rb, ok := v.(*roaring64.Bitmap)
 		if !ok {
-			conn.WriteError("not ok")
+			msg := fmt.Sprintf("key %s not ok", key)
+			conn.WriteError(msg)
 			return
 		}
 
@@ -179,7 +180,8 @@ func Setbits(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 	case "0":
 		indexes, err := getIndexes(args)
 		if err != nil {
-			conn.WriteError("not ok")
+			msg := fmt.Sprintf("key %s not ok", key)
+			conn.WriteError(msg)
 			return
 		}
 
@@ -191,7 +193,8 @@ func Setbits(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 			rb, ok := v.(*roaring64.Bitmap)
 			if !ok {
-				conn.WriteError("not ok")
+				msg := fmt.Sprintf("key %s not ok", key)
+				conn.WriteError(msg)
 				return
 			}
 			for _, number := range indexes {
@@ -202,7 +205,8 @@ func Setbits(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 	default:
 		indexes, err := getIndexes(args)
 		if err != nil {
-			conn.WriteError("not ok")
+			msg := fmt.Sprintf("key %s not ok", key)
+			conn.WriteError(msg)
 			return
 		}
 
@@ -214,7 +218,8 @@ func Setbits(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 			rb, ok := v.(*roaring64.Bitmap)
 			if !ok {
-				conn.WriteError("not ok")
+				msg := fmt.Sprintf("key %s not ok", key)
+				conn.WriteError(msg)
 				return
 			}
 			for _, number := range indexes {
@@ -249,7 +254,8 @@ func Getbits(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 	indexes, err := getIndexes(args)
 	if err != nil {
-		conn.WriteError("not ok")
+		msg := fmt.Sprintf("key %s not ok", key)
+		conn.WriteError(msg)
 		return
 	}
 
@@ -261,7 +267,8 @@ func Getbits(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 		rb, ok := v.(*roaring64.Bitmap)
 		if !ok {
-			conn.WriteError("not ok")
+			msg := fmt.Sprintf("key %s not ok", key)
+			conn.WriteError(msg)
 			return
 		}
 		for _, number := range indexes {
@@ -316,7 +323,8 @@ func Bitcount(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 	rb, ok := v.(*roaring64.Bitmap)
 	if !ok {
-		conn.WriteError("not ok")
+		msg := fmt.Sprintf("key %s not ok", key)
+		conn.WriteError(msg)
 		return
 	}
 
@@ -348,7 +356,8 @@ func Setbit(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 		rb, ok := v.(*roaring64.Bitmap)
 		if !ok {
-			conn.WriteError("not ok")
+			msg := fmt.Sprintf("key %s not ok", key)
+			conn.WriteError(msg)
 			return
 		}
 		rb.Add(number)
@@ -399,7 +408,8 @@ func Bitrange(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 	} else {
 		rb, ok := v.(*roaring64.Bitmap)
 		if !ok {
-			conn.WriteError("not ok")
+			msg := fmt.Sprintf("key %s not ok", key)
+			conn.WriteError(msg)
 			return
 		}
 
@@ -488,7 +498,8 @@ func BitOfIndexes(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 	indexes, err := getIndexes(args)
 	if err != nil {
-		conn.WriteError("not ok")
+		msg := fmt.Sprintf("key %s not ok", key)
+		conn.WriteError(msg)
 		return
 	}
 
@@ -497,13 +508,15 @@ func BitOfIndexes(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 	v, ok := bitmap.Load(key)
 	if !ok {
-		conn.WriteError("key not exist")
+		msg := fmt.Sprintf("key %s not exist", key)
+		conn.WriteError(msg)
 		return
 	} else {
 
 		rb, ok := v.(*roaring64.Bitmap)
 		if !ok {
-			conn.WriteError("not ok")
+			msg := fmt.Sprintf("key %s not ok", key)
+			conn.WriteError(msg)
 			return
 		}
 
@@ -575,7 +588,8 @@ func BitIndexOf(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 	rb, ok := v.(*roaring64.Bitmap)
 	if !ok {
-		conn.WriteError("not ok")
+		msg := fmt.Sprintf("key %s not ok", key)
+		conn.WriteError(msg)
 		return
 	}
 
@@ -596,7 +610,8 @@ func BitIndexesOf(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 	numbers, err := getValues(args)
 	if err != nil {
-		conn.WriteError("not ok")
+		msg := fmt.Sprintf("key %s not ok", key)
+		conn.WriteError(msg)
 		return
 	}
 
@@ -604,13 +619,15 @@ func BitIndexesOf(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 	v, ok := bitmap.Load(key)
 	if !ok {
-		conn.WriteError("key not exist")
+		msg := fmt.Sprintf("key %s not exist", key)
+		conn.WriteError(msg)
 		return
 	} else {
 
 		rb, ok := v.(*roaring64.Bitmap)
 		if !ok {
-			conn.WriteError("not ok")
+			msg := fmt.Sprintf("key %s not ok", key)
+			conn.WriteError(msg)
 			return
 		}
 
@@ -677,31 +694,38 @@ func BitAnd(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 	v, ok := bitmap.Load(key)
 	if !ok {
-		conn.WriteError("not ok")
+		conn.WriteArray(0)
 		return
 	}
 
 	rb, ok := v.(*roaring64.Bitmap)
 	if !ok {
-		conn.WriteError("not ok")
+		msg := fmt.Sprintf("key %s not ok", key)
+		conn.WriteError(msg)
 		return
 	}
 
 	andv, ok := bitmap.Load(andKey)
 	if !ok {
-		conn.WriteError("not ok")
+		conn.WriteArray(0)
 		return
 	}
 
 	andRb, ok := andv.(*roaring64.Bitmap)
 	if !ok {
-		conn.WriteError("not ok")
+		msg := fmt.Sprintf("key %s not ok", key)
+		conn.WriteError(msg)
 		return
 	}
 
 	list := Bitand(rb, andRb, count)
 
 	length := len(list)
+	if length == 0 {
+		conn.WriteArray(0)
+		return
+	}
+
 	conn.WriteArray(length)
 	for i := range list {
 		item := list[i]
@@ -759,30 +783,36 @@ func BitOr(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 	v, ok := bitmap.Load(key)
 	if !ok {
-		conn.WriteInt64(int64(-1))
+		conn.WriteArray(0)
 		return
 	}
 
 	rb, ok := v.(*roaring64.Bitmap)
 	if !ok {
-		conn.WriteError("not ok")
+		msg := fmt.Sprintf("key %s not ok", key)
+		conn.WriteError(msg)
 		return
 	}
 
 	orv, ok := bitmap.Load(orKey)
 	if !ok {
-		conn.WriteInt64(int64(-1))
+		conn.WriteArray(0)
 		return
 	}
 
 	orRb, ok := orv.(*roaring64.Bitmap)
 	if !ok {
-		conn.WriteError("not ok")
+		msg := fmt.Sprintf("key %s not ok", key)
+		conn.WriteError(msg)
 		return
 	}
 
 	list := Bitor(rb, orRb, count)
 	length := len(list)
+	if length == 0 {
+		conn.WriteArray(0)
+		return
+	}
 	conn.WriteArray(length)
 	for i := range list {
 		item := list[i]
@@ -840,30 +870,36 @@ func BitNot(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 	v, ok := bitmap.Load(key)
 	if !ok {
-		conn.WriteInt64(int64(-1))
+		conn.WriteArray(0)
 		return
 	}
 
 	rb, ok := v.(*roaring64.Bitmap)
 	if !ok {
-		conn.WriteError("not ok")
+		msg := fmt.Sprintf("key %s not ok", key)
+		conn.WriteError(msg)
 		return
 	}
 
 	notv, ok := bitmap.Load(notKey)
 	if !ok {
-		conn.WriteInt64(int64(-1))
+		conn.WriteArray(0)
 		return
 	}
 
 	notRb, ok := notv.(*roaring64.Bitmap)
 	if !ok {
-		conn.WriteError("not ok")
+		msg := fmt.Sprintf("key %s not ok", key)
+		conn.WriteError(msg)
 		return
 	}
 
 	list := Bitnot(rb, notRb, count)
 	length := len(list)
+	if length == 0 {
+		conn.WriteArray(0)
+		return
+	}
 	conn.WriteArray(length)
 	for i := range list {
 		item := list[i]
@@ -925,12 +961,14 @@ func Getbit(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 	v, ok := bitmap.Load(key)
 	if !ok {
 		//todo
-		conn.WriteError("not exist")
+		msg := fmt.Sprintf("key %s not exist", key)
+		conn.WriteError(msg)
 		return
 	} else {
 		rb, ok := v.(*roaring64.Bitmap)
 		if !ok {
-			conn.WriteError("not ok")
+			msg := fmt.Sprintf("key %s not ok", key)
+			conn.WriteError(msg)
 			return
 		}
 		ok = rb.Contains(number)
