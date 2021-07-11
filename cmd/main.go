@@ -5,9 +5,11 @@ import (
 	"strings"
 	"sync"
 
+	//"github.com/cockroachdb/pebble"
 	"github.com/tidwall/redcon"
 
 	"hedis/internal/funcs"
+	//"hedis/internal/kv"
 )
 
 var addr = ":6380"
@@ -16,7 +18,24 @@ func main() {
 	maps := make([]sync.Map, 256)
 	expireMaps := make([]sync.Map, 256)
 	bitmaps := make([]sync.Map, 256)
+
 	pses := make([]redcon.PubSub, 256)
+	//kvdbs := make([]*pebble.DB, 256)
+
+	/*
+		i := 0
+		for i < 16 {
+			path := fmt.Sprintf("db/%d", i)
+			db, err := pebble.Open(path, &pebble.Options{})
+			if err != nil {
+				log.Fatal(err)
+			}
+			kvdbs[i] = db
+			i += 1
+			fmt.Println(i)
+		}
+	*/
+
 	go log.Printf("started server at %s", addr)
 	err := redcon.ListenAndServe(addr,
 		func(conn redcon.Conn, cmd redcon.Command) {
@@ -87,11 +106,15 @@ func main() {
 				m := &maps[index]
 				em := &expireMaps[index]
 				funcs.Set(conn, cmd, m, em)
+				//db := kvdbs[index]
+				//kv.Set(conn, cmd, db)
 			case "get":
 				index := getDBIndex(conn)
 				m := &maps[index]
 				em := &expireMaps[index]
 				funcs.Get(conn, cmd, m, em)
+				//db := kvdbs[index]
+				//kv.Get(conn, cmd, db)
 			case "del":
 				index := getDBIndex(conn)
 				m := &maps[index]

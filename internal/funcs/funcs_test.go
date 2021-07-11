@@ -46,6 +46,7 @@ func TestGetSeqBitmap(t *testing.T) {
 	//seqSet *seqset.SeqSet, max int64
 
 	seqsetList := []*seqset.SeqSet{
+		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{3, 3}}},
 		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{1, 2}, seqset.Seq{3, 4}}},
 		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{1, 2}, seqset.Seq{5, 0}}},
 		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{5, 0}}},
@@ -55,6 +56,7 @@ func TestGetSeqBitmap(t *testing.T) {
 
 	maxList := []int64{
 		5,
+		5,
 		10,
 		10,
 		10,
@@ -62,6 +64,7 @@ func TestGetSeqBitmap(t *testing.T) {
 	}
 
 	expectedList := []*roaring64.Bitmap{
+		roaring64.BitmapOf(3),
 		roaring64.BitmapOf(1, 2, 3, 4),
 		roaring64.BitmapOf(1, 2, 5, 6, 7, 8, 9, 10),
 		roaring64.BitmapOf(5, 6, 7, 8, 9, 10),
@@ -137,6 +140,7 @@ func TestBitcount(t *testing.T) {
 
 }
 
+/*
 func TestSetBits(t *testing.T) {
 
 	list := [][]int64{
@@ -161,6 +165,7 @@ func TestSetBits(t *testing.T) {
 	}
 
 }
+*/
 
 func TestBitindexof(t *testing.T) {
 

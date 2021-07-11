@@ -127,6 +127,7 @@ func GetSeqFromRB(rb *roaring64.Bitmap, seqRb *roaring64.Bitmap) []int64 {
 	i := rb.Iterator()
 	for i.HasNext() {
 		v := i.Next()
+
 		if seqRb.Contains(uint64(index)) {
 			results = append(results, index)
 			results = append(results, int64(v))
@@ -173,11 +174,16 @@ func Setbits(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 	}
 
 	key := string(cmd.Args[1])
-	value := string(cmd.Args[2])
-	args := cmd.Args[2:]
+	state := string(cmd.Args[2])
+	args := cmd.Args[3:]
+	status := false
+	if state == "1" {
+		status = true
+	} else {
+		status = false
+	}
 
-	switch value {
-	case "0":
+	if !status {
 		indexes, err := getIndexes(args)
 		if err != nil {
 			msg := fmt.Sprintf("key %s not ok", key)
@@ -201,8 +207,8 @@ func Setbits(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 				rb.Remove(number)
 			}
 		}
+	} else {
 
-	default:
 		indexes, err := getIndexes(args)
 		if err != nil {
 			msg := fmt.Sprintf("key %s not ok", key)
