@@ -49,6 +49,18 @@ func getValues(args [][]byte) ([]uint64, error) {
 	return values, nil
 }
 
+func getStringValues(args [][]byte) ([]string, error) {
+	values := []string{}
+	for i := range args {
+		arg := string(args[i])
+		if arg == "" {
+			continue
+		}
+		values = append(values, arg)
+	}
+	return values, nil
+}
+
 func SelectDB(conn redcon.Conn, cmd redcon.Command) {
 	if len(cmd.Args) != 2 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")

@@ -1,0 +1,10 @@
+syntax = "proto3";  //protobuf3协议
+package types;
+
+
+message Value {
+    string key = 1;
+    int32 type = 2;
+    bytes value = 3;
+    uint64 expireAt = 4;
+}
