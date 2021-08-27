@@ -141,35 +141,75 @@ func LPush(conn redcon.Conn, cmd redcon.Command, db *pebble.DB, negativeBitmap *
 		return
 	}
 
-	v, ok := negativeBitmap.Load(key)
-	if !ok {
-		//conn.WriteArray(0)
-		//set key
-		fmt.Println("not exist")
+	keysBitmap, closer, err := db.Get([]byte(key))
+	if err != nil {
+		//log.Fatal(err)
 		seqIds := addToList(key, values, db)
-
 		rb := roaring64.BitmapOf(seqIds...)
 
-		li := ListNode{
-			bitmap: rb,
-		}
-		negativeBitmap.Store(key, &li)
-
+		db.Set([]byte(key), []byte(rb.String()), nil)
+		//negativeBitmap.Store(key, &li)
 		length := len(values)
 		conn.WriteInt64(int64(length))
 		return
 	}
 
-	//rb, ok := v.(*roaring64.Bitmap)
-	_, ok = v.(*ListNode)
-	if !ok {
-		msg := fmt.Sprintf("key %s not ok", key)
-		conn.WriteError(msg)
+	if err := closer.Close(); err != nil {
+		log.Fatal(err)
+		//todo
 		return
 	}
 
-	seqIds := addToList(key, values, db)
+	//obj := &pb.Value{}
+	//proto.Unmarshal(value, obj)
 
+	buf := bytes.NewBuffer(keysBitmap)
+
+	rb := roaring64.New()
+	rb.ReadFrom(buf)
+
+	seqIds := addToList(key, values, db)
+	rb.AddMany(seqIds)
+	db.Set([]byte(key), []byte(rb.String()), nil)
+
+	//newRb := rb.Clone()
+	//li.lock.Lock()
+	//rb := li.bitmap
+	//for _, seqId := range seqIds {
+	//li.bitmap.AddMany(seqIds)
+	//}
+	//li.lock.Unlock()
+
+	/*
+		v, ok := negativeBitmap.Load(key)
+		if !ok {
+			//conn.WriteArray(0)
+			//set key
+			fmt.Println("not exist")
+			seqIds := addToList(key, values, db)
+
+			rb := roaring64.BitmapOf(seqIds...)
+
+			li := ListNode{
+				bitmap: rb,
+			}
+			negativeBitmap.Store(key, &li)
+
+			length := len(values)
+			conn.WriteInt64(int64(length))
+			return
+		}
+
+		//rb, ok := v.(*roaring64.Bitmap)
+		_, ok = v.(*ListNode)
+		if !ok {
+			msg := fmt.Sprintf("key %s not ok", key)
+			conn.WriteError(msg)
+			return
+		}
+
+		seqIds := addToList(key, values, db)
+	*/
 	//newRb := rb.Clone()
 	//li.lock.Lock()
 	//rb := li.bitmap
