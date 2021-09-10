@@ -12,6 +12,7 @@ import (
 	//"github.com/cockroachdb/pebble"
 	"github.com/RoaringBitmap/roaring/roaring64"
 	"github.com/cockroachdb/pebble"
+	"github.com/golang/glog"
 	"github.com/golang/protobuf/proto"
 	"github.com/golang/snappy"
 	"github.com/tidwall/redcon"
@@ -42,13 +43,13 @@ func loadStore(bitmaps []sync.Map, bitdbs []*pebble.DB) error {
 			obj := &pb.Value{}
 			err := proto.Unmarshal(v, obj)
 			if err != nil {
-				fmt.Println(err)
+				glog.Info(err)
 				return err
 			}
 
 			originalData, err := snappy.Decode(nil, []byte(obj.Value))
 			if err != nil {
-				fmt.Println(err)
+				glog.Info(err)
 				return err
 			}
 
@@ -60,7 +61,7 @@ func loadStore(bitmaps []sync.Map, bitdbs []*pebble.DB) error {
 			bt.Store(string(key), &node)
 		}
 		if err := iter.Close(); err != nil {
-			log.Fatal(err)
+			glog.Info(err)
 		}
 		i += 1
 	}
@@ -79,6 +80,14 @@ func main() {
 	//
 	//
 
+	/*
+		types:
+			list
+			dict
+			zset
+			set
+			bitmap
+	*/
 	//expireMaps := make([]sync.Map, 256)
 	bitmaps := make([]sync.Map, 16)
 
@@ -86,8 +95,7 @@ func main() {
 	kvdbs := make([]*pebble.DB, 256)
 	bitdbs := make([]*pebble.DB, 256)
 	listDBs := make([]*pebble.DB, 256)
-	listPositiveBitmaps := make([]sync.Map, 256)
-	listNegativeBitmaps := make([]sync.Map, 256)
+	listBitmaps := make([]sync.Map, 256)
 
 	dbOptions := &pebble.Options{
 		Cache:                    pebble.NewCache(int64(2048 * 1024 * 1024 / 2)),
@@ -100,7 +108,7 @@ func main() {
 		path := fmt.Sprintf("db/%d", i)
 		db, err := pebble.Open(path, dbOptions)
 		if err != nil {
-			log.Fatal(err)
+			glog.Info(err)
 		}
 		kvdbs[i] = db
 		i += 1
@@ -113,7 +121,7 @@ func main() {
 		db, err := pebble.Open(path, dbOptions)
 		if err != nil {
 			fmt.Println("list")
-			log.Fatal(err)
+			glog.Info(err)
 		}
 		listDBs[i] = db
 		i += 1
@@ -125,7 +133,7 @@ func main() {
 		path := fmt.Sprintf("bitdb/%d", i)
 		db, err := pebble.Open(path, dbOptions)
 		if err != nil {
-			log.Fatal(err)
+			glog.Info(err)
 		}
 		bitdbs[i] = db
 		i += 1
@@ -169,12 +177,15 @@ func main() {
 
 						s, err := proto.Marshal(obj)
 						if err != nil {
+							glog.Info(err)
+							return false
 						}
 
 						fmt.Println("save s %s", keyName)
 						if err := db.Set([]byte(keyName), s, pebble.Sync); err != nil {
-							log.Fatal(err)
+							glog.Info(err)
 							fmt.Println(err)
+							return false
 						}
 
 						//m[fmt.Sprint(key)] = value
@@ -188,6 +199,15 @@ func main() {
 	go log.Printf("started server at %s", addr)
 	err := redcon.ListenAndServe(addr,
 		func(conn redcon.Conn, cmd redcon.Command) {
+
+			defer func() {
+				if err := recover(); err != nil {
+					stack := StackTrace(false)
+					//sentry.CaptureMessage(stack)
+					glog.Info("异常处理, msg:%s 出错日志 => %s", stack, err)
+				}
+			}()
+
 			switch strings.ToLower(string(cmd.Args[0])) {
 			default:
 				conn.WriteError("ERR unknown command '" + string(cmd.Args[0]) + "'")
@@ -263,6 +283,14 @@ func main() {
 				//funcs.Get(conn, cmd, m, em)
 				db := kvdbs[index]
 				kv.Get(conn, cmd, db)
+			case "incr":
+				index := getDBIndex(conn)
+				db := kvdbs[index]
+				kv.Incr(conn, cmd, db)
+			case "incrby":
+				index := getDBIndex(conn)
+				db := kvdbs[index]
+				kv.Incr(conn, cmd, db)
 			case "del":
 				index := getDBIndex(conn)
 				m := &maps[index]
@@ -277,46 +305,24 @@ func main() {
 				funcs.Subscribe(conn, cmd, ps)
 			case "lpush":
 				index := getDBIndex(conn)
-				//m := &maps[index]
-				//em := &expireMaps[index]
-				//funcs.Get(conn, cmd, m, em)
-				// +bitmap -bitmap
-				// kvdb  uint64 -> value
-
 				db := listDBs[index]
-				bitmap := &listNegativeBitmaps[index]
-				kv.LPush(conn, cmd, db, bitmap)
-
-				/*
-					{
-						"list-a": {"lock": rwlock, "first": 123, "last": 456, "expire_at": 1111},
-						"list-b": {"first": 123, "last": 456, "expire_at": 1111},
-						"list-c": {"first": 123, "last": 456, "expire_at": 1111},
-					}
-				*/
-
+				lBitmap := &listBitmaps[index]
+				kv.LPush(conn, cmd, db, lBitmap)
 			case "lpop":
 				index := getDBIndex(conn)
-				//m := &maps[index]
-				//em := &expireMaps[index]
-				//funcs.Get(conn, cmd, m, em)
-				// +bitmap -bitmap
-				// kvdb  uint64 -> value
 				db := listDBs[index]
-				positiveBitmap := &listNegativeBitmaps[index]
-				negativeBitmap := &listNegativeBitmaps[index]
-				kv.LPop(conn, cmd, db, positiveBitmap, negativeBitmap)
-
+				lBitmap := &listBitmaps[index]
+				kv.LPop(conn, cmd, db, lBitmap)
 			case "rpush":
 				index := getDBIndex(conn)
-				//m := &maps[index]
-				//em := &expireMaps[index]
-				//funcs.Get(conn, cmd, m, em)
-				// +bitmap -bitmap
-				// kvdb  uint64 -> value
 				db := listDBs[index]
-				bitmap := &listPositiveBitmaps[index]
-				kv.RPush(conn, cmd, db, bitmap)
+				lBitmap := &listBitmaps[index]
+				kv.RPush(conn, cmd, db, lBitmap)
+			case "rpop":
+				index := getDBIndex(conn)
+				db := listDBs[index]
+				lBitmap := &listBitmaps[index]
+				kv.RPop(conn, cmd, db, lBitmap)
 			}
 		},
 		func(conn redcon.Conn) bool {
@@ -326,13 +332,22 @@ func main() {
 		},
 		func(conn redcon.Conn, err error) {
 			// This is called when the connection has been closed
-			// log.Printf("closed: %s, err: %v", conn.RemoteAddr(), err)
+			if err != nil {
+				glog.Info(err)
+			}
 		},
 	)
 	if err != nil {
-		log.Fatal(err)
+		glog.Info(err)
 	}
 
+}
+
+func StackTrace(all bool) string {
+	buf := make([]byte, 20480)
+	number := runtime.Stack(buf, all)
+	stack := string(buf[:number])
+	return string(stack)
 }
 
 func getDBIndex(conn redcon.Conn) uint32 {

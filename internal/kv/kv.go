@@ -2,11 +2,11 @@ package kv
 
 import (
 	"fmt"
-	"log"
 	"strconv"
 	"strings"
 
 	"github.com/cockroachdb/pebble"
+	"github.com/golang/glog"
 	"github.com/golang/protobuf/proto"
 	"github.com/golang/snappy"
 	"github.com/templexxx/tsc"
@@ -112,7 +112,152 @@ func Set(conn redcon.Conn, cmd redcon.Command, db *pebble.DB) {
 	}
 
 	if err := db.Set(key, s, pebble.NoSync); err != nil {
-		log.Fatal(err)
+		glog.Info(err)
+		conn.WriteError("Set value error")
+		return
+	}
+	conn.WriteString("OK")
+}
+
+func Incr(conn redcon.Conn, cmd redcon.Command, db *pebble.DB) {
+	if len(cmd.Args) < 2 {
+		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
+		return
+	}
+
+	key := cmd.Args[1]
+
+	value, closer, err := db.Get(key)
+	if err != nil {
+		glog.Info(err)
+		fmt.Println(key)
+		conn.WriteError("get key error")
+		return
+	}
+
+	if err := closer.Close(); err != nil {
+		glog.Info(err)
+		conn.WriteError("get key error")
+		return
+	}
+
+	obj := &pb.Value{}
+	proto.Unmarshal(value, obj)
+
+	if obj.ExpireAt > 0 {
+		ts := uint64(tsc.UnixNano())
+		if ts > obj.ExpireAt {
+			err = db.Delete(key, nil)
+			if err != nil {
+				fmt.Println(err)
+			}
+			conn.WriteNull()
+			return
+		}
+	}
+
+	originalData, err := snappy.Decode(nil, []byte(obj.Value))
+	if err != nil {
+		conn.WriteError("decode error")
+		return
+	}
+
+	x, err := strconv.ParseUint(string(originalData), 10, 64)
+	if err != nil {
+		conn.WriteError("not integer")
+		return
+	}
+
+	x += 1
+	newValue := strconv.FormatUint(x, 10)
+
+	compressedData := snappy.Encode(nil, []byte(newValue))
+	newObj := &pb.Value{Value: []byte(compressedData), ExpireAt: uint64(0)}
+
+	s, err := proto.Marshal(newObj)
+	if err != nil {
+		conn.WriteError("Set value error")
+		return
+	}
+
+	if err := db.Set(key, s, pebble.NoSync); err != nil {
+		glog.Info(err)
+		conn.WriteError("Set value error")
+		return
+	}
+	conn.WriteString("OK")
+}
+
+func IncrBy(conn redcon.Conn, cmd redcon.Command, db *pebble.DB) {
+	if len(cmd.Args) < 3 {
+		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
+		return
+	}
+
+	key := cmd.Args[1]
+	_amount := cmd.Args[2]
+
+	amount, err := strconv.ParseUint(string(_amount), 10, 64)
+	if err != nil {
+		conn.WriteError("amount is not number")
+		return
+	}
+
+	value, closer, err := db.Get(key)
+	if err != nil {
+		glog.Info(err)
+		fmt.Println(key)
+		conn.WriteError("get key error")
+		return
+	}
+
+	if err := closer.Close(); err != nil {
+		glog.Info(err)
+		conn.WriteError("get key error")
+		return
+	}
+
+	obj := &pb.Value{}
+	proto.Unmarshal(value, obj)
+
+	if obj.ExpireAt > 0 {
+		ts := uint64(tsc.UnixNano())
+		if ts > obj.ExpireAt {
+			err = db.Delete(key, nil)
+			if err != nil {
+				fmt.Println(err)
+			}
+			conn.WriteNull()
+			return
+		}
+	}
+
+	originalData, err := snappy.Decode(nil, []byte(obj.Value))
+	if err != nil {
+		conn.WriteError("decode error")
+		return
+	}
+
+	x, err := strconv.ParseUint(string(originalData), 10, 64)
+	if err != nil {
+		conn.WriteError("not integer")
+		return
+	}
+
+	x += amount
+	newValue := strconv.FormatUint(x, 10)
+
+	compressedData := snappy.Encode(nil, []byte(newValue))
+	newObj := &pb.Value{Value: []byte(compressedData), ExpireAt: uint64(0)}
+
+	s, err := proto.Marshal(newObj)
+	if err != nil {
+		conn.WriteError("Set value error")
+		return
+	}
+
+	if err := db.Set(key, s, pebble.NoSync); err != nil {
+		glog.Info(err)
 		conn.WriteError("Set value error")
 		return
 	}
@@ -129,13 +274,12 @@ func Get(conn redcon.Conn, cmd redcon.Command, db *pebble.DB) {
 
 	value, closer, err := db.Get(key)
 	if err != nil {
-		log.Fatal(err)
+		glog.Info(err)
 		conn.WriteError("get key error")
 		return
 	}
 
 	if err := closer.Close(); err != nil {
-		log.Fatal(err)
 		conn.WriteError("get key error")
 		return
 	}
