@@ -14,20 +14,15 @@ import (
 	"github.com/golang/snappy"
 	"github.com/tidwall/redcon"
 
+	"hedis/internal/base"
 	pb "hedis/internal/proto/types"
 	"hedis/internal/snowflake"
 )
 
-type List struct {
-	lock        sync.RWMutex
-	expireAt    uint64
-	key         string
-	leftBitmap  *roaring64.Bitmap
-	rightBitmap *roaring64.Bitmap
-}
+const keyType = "list"
 
-func getValue(key []byte, db *pebble.DB) (string, error) {
-	value, closer, err := db.Get(key)
+func getValue(key []byte, kvdb *pebble.DB) (string, error) {
+	value, closer, err := kvdb.Get(key)
 	if err != nil {
 		//glog.Info(err)
 		fmt.Println(string(key))
@@ -90,7 +85,7 @@ func bytesToInt(b []byte) uint64 {
 	return x
 }
 
-func addToList(key string, values []string, db *pebble.DB) ([]uint64, error) {
+func addToList(key string, values []string, kvdb *pebble.DB) ([]uint64, error) {
 	seqIds := []uint64{}
 	//batch := pebble.Batch{}
 	for _, item := range values {
@@ -116,7 +111,7 @@ func addToList(key string, values []string, db *pebble.DB) ([]uint64, error) {
 			return seqIds, err
 		}
 
-		db.Set([]byte(itemKey), s, pebble.NoSync)
+		kvdb.Set([]byte(itemKey), s, pebble.NoSync)
 		/*
 			 err != nil {
 				glog.Info(err)
@@ -128,7 +123,7 @@ func addToList(key string, values []string, db *pebble.DB) ([]uint64, error) {
 	return seqIds, nil
 }
 
-func LPush(conn redcon.Conn, cmd redcon.Command, db *pebble.DB, bitmaps *sync.Map) {
+func LPush(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
 	if len(cmd.Args) < 2 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
@@ -144,11 +139,11 @@ func LPush(conn redcon.Conn, cmd redcon.Command, db *pebble.DB, bitmaps *sync.Ma
 		return
 	}
 
-	v, ok := bitmaps.Load(key)
+	v, ok := db.Load(key)
 	if !ok {
 		//glog.Info(err)
 
-		seqIds, err := addToList(key, values, db)
+		seqIds, err := addToList(key, values, kvdb)
 		if err != nil {
 			msg := fmt.Sprintf("%s add to list not ok", key)
 			conn.WriteError(msg)
@@ -158,19 +153,21 @@ func LPush(conn redcon.Conn, cmd redcon.Command, db *pebble.DB, bitmaps *sync.Ma
 		rightRb := roaring64.New()
 
 		//db.Set([]byte(key), []byte(rb.String()), nil)
-		listItem := List{
-			expireAt:    0,
-			key:         key,
-			leftBitmap:  leftRb,
-			rightBitmap: rightRb,
+		listItem := base.KeyNode{
+			ExpireAt:    0,
+			Key:         key,
+			KeyType:     keyType,
+			LeftBitmap:  leftRb,
+			RightBitmap: rightRb,
+			UpdatedAt:   0,
 		}
-		bitmaps.Store(key, &listItem)
+		db.Store(key, &listItem)
 		length := len(values)
 		conn.WriteInt64(int64(length))
 		return
 	}
 
-	seqIds, err := addToList(key, values, db)
+	seqIds, err := addToList(key, values, kvdb)
 
 	if err != nil {
 		msg := fmt.Sprintf("%s add to list not ok", key)
@@ -178,23 +175,23 @@ func LPush(conn redcon.Conn, cmd redcon.Command, db *pebble.DB, bitmaps *sync.Ma
 		return
 	}
 
-	li, ok := v.(*List)
+	li, ok := v.(*base.KeyNode)
 	if !ok {
 		msg := "not list item"
 		conn.WriteError(msg)
 		return
 	}
 
-	li.lock.Lock()
+	li.Lock.Lock()
 	//seqIds.reverse()
-	li.leftBitmap.AddMany(seqIds)
-	li.lock.Unlock()
+	li.LeftBitmap.AddMany(seqIds)
+	li.Lock.Unlock()
 
 	length := len(seqIds)
 	conn.WriteInt64(int64(length))
 }
 
-func LPop(conn redcon.Conn, cmd redcon.Command, db *pebble.DB, bitmaps *sync.Map) {
+func LPop(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
 	if len(cmd.Args) < 2 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
@@ -202,14 +199,14 @@ func LPop(conn redcon.Conn, cmd redcon.Command, db *pebble.DB, bitmaps *sync.Map
 
 	key := string(cmd.Args[1])
 
-	v, ok := bitmaps.Load(key)
+	v, ok := db.Load(key)
 	if !ok {
 		//glog.Info(err)
 		conn.WriteNull()
 		return
 	}
 
-	li, ok := v.(*List)
+	li, ok := v.(*base.KeyNode)
 	if !ok {
 		msg := "not list item"
 		conn.WriteError(msg)
@@ -218,22 +215,22 @@ func LPop(conn redcon.Conn, cmd redcon.Command, db *pebble.DB, bitmaps *sync.Map
 
 	itemKey := []byte("")
 
-	li.lock.Lock()
-	if !li.leftBitmap.IsEmpty() {
-		maxNumber := li.leftBitmap.Maximum()
-		li.leftBitmap.Remove(maxNumber)
-		li.lock.Unlock()
+	li.Lock.Lock()
+	if !li.LeftBitmap.IsEmpty() {
+		maxNumber := li.LeftBitmap.Maximum()
+		li.LeftBitmap.Remove(maxNumber)
+		li.Lock.Unlock()
 		//itemKey = uint64ToBytes(maxNumber)
 		itemKey = []byte(strconv.FormatUint(maxNumber, 36))
 	} else {
-		if !li.rightBitmap.IsEmpty() {
-			minNumber := li.rightBitmap.Minimum()
-			li.rightBitmap.Remove(minNumber)
-			li.lock.Unlock()
+		if !li.RightBitmap.IsEmpty() {
+			minNumber := li.RightBitmap.Minimum()
+			li.RightBitmap.Remove(minNumber)
+			li.Lock.Unlock()
 			//itemKey = uint64ToBytes(minNumber)
 			itemKey = []byte(strconv.FormatUint(minNumber, 36))
 		} else {
-			li.lock.Unlock()
+			li.Lock.Unlock()
 			conn.WriteNull()
 			return
 		}
@@ -241,7 +238,7 @@ func LPop(conn redcon.Conn, cmd redcon.Command, db *pebble.DB, bitmaps *sync.Map
 
 	if len(itemKey) > 0 {
 
-		value, err := getValue(itemKey, db)
+		value, err := getValue(itemKey, kvdb)
 		if err != nil {
 			conn.WriteError(err.Error())
 			return
@@ -254,7 +251,7 @@ func LPop(conn redcon.Conn, cmd redcon.Command, db *pebble.DB, bitmaps *sync.Map
 	}
 }
 
-func RPush(conn redcon.Conn, cmd redcon.Command, db *pebble.DB, bitmaps *sync.Map) {
+func RPush(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
 
 	if len(cmd.Args) < 2 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -271,11 +268,11 @@ func RPush(conn redcon.Conn, cmd redcon.Command, db *pebble.DB, bitmaps *sync.Ma
 		return
 	}
 
-	v, ok := bitmaps.Load(key)
+	v, ok := db.Load(key)
 	if !ok {
 		//glog.Info(err)
 
-		seqIds, err := addToList(key, values, db)
+		seqIds, err := addToList(key, values, kvdb)
 		if err != nil {
 			msg := fmt.Sprintf("%s add to list not ok", key)
 			conn.WriteError(msg)
@@ -286,41 +283,43 @@ func RPush(conn redcon.Conn, cmd redcon.Command, db *pebble.DB, bitmaps *sync.Ma
 		rightRb := roaring64.BitmapOf(seqIds...)
 
 		//db.Set([]byte(key), []byte(rb.String()), nil)
-		listItem := List{
-			expireAt:    0,
-			key:         key,
-			leftBitmap:  leftRb,
-			rightBitmap: rightRb,
+		listItem := base.KeyNode{
+			ExpireAt:    0,
+			Key:         key,
+			KeyType:     keyType,
+			LeftBitmap:  leftRb,
+			RightBitmap: rightRb,
+			UpdatedAt:   0,
 		}
-		bitmaps.Store(key, &listItem)
+		db.Store(key, &listItem)
 		length := len(values)
 		conn.WriteInt64(int64(length))
 		return
 	}
 
-	seqIds, err := addToList(key, values, db)
+	seqIds, err := addToList(key, values, kvdb)
 	if err != nil {
 		msg := fmt.Sprintf("%s add to list not ok", key)
 		conn.WriteError(msg)
 		return
 	}
 
-	li, ok := v.(*List)
+	li, ok := v.(*base.KeyNode)
 	if !ok {
 		msg := "not list item"
 		conn.WriteError(msg)
 		return
 	}
 
-	li.lock.Lock()
-	li.rightBitmap.AddMany(seqIds)
-	li.lock.Unlock()
+	li.Lock.Lock()
+	li.RightBitmap.AddMany(seqIds)
+	li.Lock.Unlock()
 
 	length := len(seqIds)
 	conn.WriteInt64(int64(length))
 }
 
-func RPop(conn redcon.Conn, cmd redcon.Command, db *pebble.DB, bitmaps *sync.Map) {
+func RPop(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
 
 	if len(cmd.Args) < 2 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -329,14 +328,14 @@ func RPop(conn redcon.Conn, cmd redcon.Command, db *pebble.DB, bitmaps *sync.Map
 
 	key := string(cmd.Args[1])
 
-	v, ok := bitmaps.Load(key)
+	v, ok := db.Load(key)
 	if !ok {
 		//glog.Info(err)
 		conn.WriteNull()
 		return
 	}
 
-	li, ok := v.(*List)
+	li, ok := v.(*base.KeyNode)
 	if !ok {
 		msg := "not list item"
 		conn.WriteError(msg)
@@ -344,22 +343,22 @@ func RPop(conn redcon.Conn, cmd redcon.Command, db *pebble.DB, bitmaps *sync.Map
 	}
 
 	itemKey := []byte("")
-	li.lock.Lock()
-	if !li.rightBitmap.IsEmpty() {
-		maxNumber := li.rightBitmap.Maximum()
-		li.rightBitmap.Remove(maxNumber)
-		li.lock.Unlock()
+	li.Lock.Lock()
+	if !li.RightBitmap.IsEmpty() {
+		maxNumber := li.RightBitmap.Maximum()
+		li.RightBitmap.Remove(maxNumber)
+		li.Lock.Unlock()
 		//itemKey = strconv.FormatUint(minNumber, 36)
 		//itemKey = uint64ToBytes(minNumber)
 		itemKey = []byte(strconv.FormatUint(maxNumber, 36))
 	} else {
-		if !li.leftBitmap.IsEmpty() {
-			minNumber := li.leftBitmap.Minimum()
-			li.leftBitmap.Remove(minNumber)
-			li.lock.Unlock()
+		if !li.LeftBitmap.IsEmpty() {
+			minNumber := li.LeftBitmap.Minimum()
+			li.LeftBitmap.Remove(minNumber)
+			li.Lock.Unlock()
 			itemKey = []byte(strconv.FormatUint(minNumber, 36))
 		} else {
-			li.lock.Unlock()
+			li.Lock.Unlock()
 			conn.WriteNull()
 			return
 		}
@@ -367,7 +366,7 @@ func RPop(conn redcon.Conn, cmd redcon.Command, db *pebble.DB, bitmaps *sync.Map
 
 	if len(itemKey) > 0 {
 
-		value, err := getValue(itemKey, db)
+		value, err := getValue(itemKey, kvdb)
 		if err != nil {
 			conn.WriteError(err.Error())
 			return

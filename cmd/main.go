@@ -17,6 +17,7 @@ import (
 	"github.com/golang/snappy"
 	"github.com/tidwall/redcon"
 
+	"hedis/internal/base"
 	"hedis/internal/bitmap"
 	"hedis/internal/funcs"
 	"hedis/internal/kv"
@@ -47,18 +48,52 @@ func loadStore(bitmaps []sync.Map, bitdbs []*pebble.DB) error {
 				return err
 			}
 
-			originalData, err := snappy.Decode(nil, []byte(obj.Value))
-			if err != nil {
-				glog.Info(err)
-				return err
+			fmt.Println("OK")
+			expireAt := obj.ExpireAt
+
+			_keyType := obj.Type
+			keyType := ""
+			switch _keyType {
+			case pb.KeyType_List:
+				keyType = "list"
+				leftRb := roaring64.New()
+				rightRb := roaring64.New()
+				if len(obj.LeftValue) > 0 {
+					leftData, err := snappy.Decode(nil, []byte(obj.LeftValue))
+					if err != nil {
+						glog.Info(err)
+						return err
+					}
+					leftRb.ReadFrom(bytes.NewReader(leftData))
+
+				}
+				if len(obj.RightValue) > 0 {
+					rightData, err := snappy.Decode(nil, []byte(obj.RightValue))
+					if err != nil {
+						glog.Info(err)
+						return err
+					}
+					rightRb.ReadFrom(bytes.NewReader(rightData))
+				}
+
+				node := base.KeyNode{Key: string(key), KeyType: keyType, ExpireAt: expireAt, LeftBitmap: leftRb, RightBitmap: rightRb}
+				bt.Store(string(key), &node)
+
+			case pb.KeyType_Bitmap:
+				keyType = "bitmap"
+
+				originalData, err := snappy.Decode(nil, []byte(obj.Value))
+				if err != nil {
+					glog.Info(err)
+					return err
+				}
+				rb := roaring64.New()
+				rb.ReadFrom(bytes.NewReader(originalData))
+				node := base.KeyNode{Key: string(key), KeyType: keyType, ExpireAt: expireAt, Bitmap: rb}
+				bt.Store(string(key), &node)
+			default:
 			}
 
-			fmt.Println("OK")
-
-			rb := roaring64.New()
-			rb.ReadFrom(bytes.NewReader(originalData))
-			node := bitmap.BitmapNode{Key: string(key), ExpireAt: 0, Bitmap: rb}
-			bt.Store(string(key), &node)
 		}
 		if err := iter.Close(); err != nil {
 			glog.Info(err)
@@ -71,7 +106,6 @@ func loadStore(bitmaps []sync.Map, bitdbs []*pebble.DB) error {
 func main() {
 
 	snowflake.Init()
-	maps := make([]sync.Map, 256)
 	// := make([]sync.Map, 256)
 	// map[string]map[string]int{}
 	// {"x": {"a": 1, "b": 2}}
@@ -81,7 +115,10 @@ func main() {
 	//
 
 	/*
-		types:
+
+		kv store normal key value paires.
+
+		maps store meta of special types:
 			list
 			dict
 			zset
@@ -89,13 +126,19 @@ func main() {
 			bitmap
 	*/
 	//expireMaps := make([]sync.Map, 256)
-	bitmaps := make([]sync.Map, 16)
 
-	pses := make([]redcon.PubSub, 256)
 	kvdbs := make([]*pebble.DB, 256)
+	maps := make([]sync.Map, 256)
+	bitMaps := make([]sync.Map, 256)
+	//listMaps := make([]sync.Map, 256)
+	//dictMaps := make([]sync.Map, 256)
+	//setMaps := make([]sync.Map, 256)
+	//zsetMaps := make([]sync.Map, 256)
+
+	//info map
+	pses := make([]redcon.PubSub, 256)
 	bitdbs := make([]*pebble.DB, 256)
 	listDBs := make([]*pebble.DB, 256)
-	listBitmaps := make([]sync.Map, 256)
 
 	dbOptions := &pebble.Options{
 		Cache:                    pebble.NewCache(int64(2048 * 1024 * 1024 / 2)),
@@ -140,7 +183,7 @@ func main() {
 		fmt.Println(i)
 	}
 
-	loadStore(bitmaps, bitdbs)
+	//loadStore(bitmaps, bitdbs)
 
 	go func() {
 		t1 := time.NewTicker(5 * time.Second)
@@ -148,14 +191,14 @@ func main() {
 
 			select {
 			case <-t1.C:
-				for i := range bitmaps {
-					bt := bitmaps[i]
+				for i := range bitMaps {
+					bt := bitMaps[i]
 					db := bitdbs[i]
 
 					bt.Range(func(key, value interface{}) bool {
 
 						keyName, _ := key.(string)
-						v, ok := value.(*bitmap.BitmapNode)
+						v, ok := value.(*base.KeyNode)
 						if !ok {
 							fmt.Println("not ok")
 							return true
@@ -169,8 +212,8 @@ func main() {
 
 						compressedData := snappy.Encode(nil, buf.Bytes())
 						obj := &pb.Value{
-							Key:      "",
-							Type:     int32(0),
+							Key:      keyName,
+							Type:     pb.KeyType_Bitmap,
 							Value:    []byte(compressedData),
 							ExpireAt: uint64(0),
 						}
@@ -208,6 +251,10 @@ func main() {
 				}
 			}()
 
+			index := getDBIndex(conn)
+			db := &maps[index]
+			kvdb := kvdbs[index]
+
 			switch strings.ToLower(string(cmd.Args[0])) {
 			default:
 				conn.WriteError("ERR unknown command '" + string(cmd.Args[0]) + "'")
@@ -219,82 +266,41 @@ func main() {
 			case "select":
 				funcs.SelectDB(conn, cmd)
 			case "getbit":
-				index := getDBIndex(conn)
-				bitmapDB := &bitmaps[index]
-				bitmap.Getbit(conn, cmd, bitmapDB)
+				bitmap.Getbit(conn, cmd, db)
 			case "bitofindexes":
-				index := getDBIndex(conn)
-				bitmapDB := &bitmaps[index]
-				bitmap.BitOfIndexes(conn, cmd, bitmapDB)
+				bitmap.BitOfIndexes(conn, cmd, db)
 			case "bitindexof":
-				index := getDBIndex(conn)
-				bitmapDB := &bitmaps[index]
-				bitmap.BitIndexOf(conn, cmd, bitmapDB)
+				bitmap.BitIndexOf(conn, cmd, db)
 			case "bitindexesof":
-				index := getDBIndex(conn)
-				bitmapDB := &bitmaps[index]
-				bitmap.BitIndexesOf(conn, cmd, bitmapDB)
+				bitmap.BitIndexesOf(conn, cmd, db)
 			case "bitand":
-				index := getDBIndex(conn)
-				bitmapDB := &bitmaps[index]
-				bitmap.BitAnd(conn, cmd, bitmapDB)
+				bitmap.BitAnd(conn, cmd, db)
 			case "bitor":
-				index := getDBIndex(conn)
-				bitmapDB := &bitmaps[index]
-				bitmap.BitOr(conn, cmd, bitmapDB)
+				bitmap.BitOr(conn, cmd, db)
 			case "bitnot":
-				index := getDBIndex(conn)
-				bitmapDB := &bitmaps[index]
-				bitmap.BitNot(conn, cmd, bitmapDB)
+				bitmap.BitNot(conn, cmd, db)
 			case "bitcount":
-				index := getDBIndex(conn)
-				bitmapDB := &bitmaps[index]
-				bitmap.Bitcount(conn, cmd, bitmapDB)
+				bitmap.Bitcount(conn, cmd, db)
 			case "bitseq":
-				index := getDBIndex(conn)
-				bitmapDB := &bitmaps[index]
-				bitmap.Bitseq(conn, cmd, bitmapDB)
+				bitmap.Bitseq(conn, cmd, db)
 			case "getbits":
-				index := getDBIndex(conn)
-				bitmapDB := &bitmaps[index]
-				bitmap.Getbits(conn, cmd, bitmapDB)
+				bitmap.Getbits(conn, cmd, db)
 			case "setbits":
-				index := getDBIndex(conn)
-				bitmapDB := &bitmaps[index]
-				bitmap.Setbits(conn, cmd, bitmapDB)
+				bitmap.Setbits(conn, cmd, db)
 			case "setbit":
-				index := getDBIndex(conn)
-				bitmapDB := &bitmaps[index]
-				bitmap.Setbit(conn, cmd, bitmapDB)
+				bitmap.Setbit(conn, cmd, db)
 			case "bitrange":
-				index := getDBIndex(conn)
-				bitmapDB := &bitmaps[index]
-				bitmap.Bitrange(conn, cmd, bitmapDB)
+				bitmap.Bitrange(conn, cmd, db)
 			case "set":
-				index := getDBIndex(conn)
-				//m := &maps[index]
-				//em := &expireMaps[index]
-				//funcs.Set(conn, cmd, m, em)
-				db := kvdbs[index]
-				kv.Set(conn, cmd, db)
+				kv.Set(conn, cmd, db, kvdb)
 			case "get":
-				index := getDBIndex(conn)
-				//m := &maps[index]
-				//funcs.Get(conn, cmd, m, em)
-				db := kvdbs[index]
-				kv.Get(conn, cmd, db)
+				kv.Get(conn, cmd, db, kvdb)
 			case "incr":
-				index := getDBIndex(conn)
-				db := kvdbs[index]
-				kv.Incr(conn, cmd, db)
+				kv.Incr(conn, cmd, db, kvdb)
 			case "incrby":
-				index := getDBIndex(conn)
-				db := kvdbs[index]
-				kv.Incr(conn, cmd, db)
+				kv.Incr(conn, cmd, db, kvdb)
 			case "del":
-				index := getDBIndex(conn)
-				m := &maps[index]
-				funcs.Del(conn, cmd, m)
+				kv.Del(conn, cmd, db, kvdb)
 			case "publish":
 				index := getDBIndex(conn)
 				ps := &pses[index]
@@ -304,25 +310,13 @@ func main() {
 				ps := &pses[index]
 				funcs.Subscribe(conn, cmd, ps)
 			case "lpush":
-				index := getDBIndex(conn)
-				db := listDBs[index]
-				lBitmap := &listBitmaps[index]
-				kv.LPush(conn, cmd, db, lBitmap)
+				kv.LPush(conn, cmd, db, kvdb)
 			case "lpop":
-				index := getDBIndex(conn)
-				db := listDBs[index]
-				lBitmap := &listBitmaps[index]
-				kv.LPop(conn, cmd, db, lBitmap)
+				kv.LPop(conn, cmd, db, kvdb)
 			case "rpush":
-				index := getDBIndex(conn)
-				db := listDBs[index]
-				lBitmap := &listBitmaps[index]
-				kv.RPush(conn, cmd, db, lBitmap)
+				kv.RPush(conn, cmd, db, kvdb)
 			case "rpop":
-				index := getDBIndex(conn)
-				db := listDBs[index]
-				lBitmap := &listBitmaps[index]
-				kv.RPop(conn, cmd, db, lBitmap)
+				kv.RPop(conn, cmd, db, kvdb)
 			}
 		},
 		func(conn redcon.Conn) bool {

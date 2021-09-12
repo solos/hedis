@@ -1,10 +1,20 @@
 syntax = "proto3";  //protobuf3协议
 package types;
 
+enum KeyType {
+    String = 0;
+    List = 1;
+    Dict = 2;
+    Set = 3;
+    ZSet = 4;
+    Bitmap = 5;
+}
 
 message Value {
     string key = 1;
-    int32 type = 2;
+    KeyType type = 2;
     bytes value = 3;
     uint64 expireAt = 4;
+    bytes leftValue = 5;
+    bytes rightValue = 6;
 }

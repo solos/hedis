@@ -9,17 +9,18 @@ import (
 	"sync"
 
 	"github.com/RoaringBitmap/roaring/roaring64"
+	"github.com/cockroachdb/pebble"
+	"github.com/golang/glog"
+	"github.com/golang/protobuf/proto"
+	"github.com/templexxx/tsc"
 	"github.com/tidwall/redcon"
 
+	"hedis/internal/base"
+	pb "hedis/internal/proto/types"
 	"hedis/internal/seqset"
 )
 
-type BitmapNode struct {
-	Lock     sync.RWMutex
-	Key      string
-	ExpireAt uint64
-	Bitmap   *roaring64.Bitmap
-}
+const bitmapType = "bitmap"
 
 func getIndexes(args [][]byte) ([]uint64, error) {
 	indexes := []uint64{}
@@ -89,7 +90,7 @@ func SelectDB(conn redcon.Conn, cmd redcon.Command) {
 	conn.WriteString("OK")
 }
 
-func Bitseq(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
+func Bitseq(conn redcon.Conn, cmd redcon.Command, db *sync.Map) {
 	if len(cmd.Args) != 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
@@ -106,13 +107,13 @@ func Bitseq(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 	results := []int64{}
 
-	v, ok := bitmap.Load(key)
+	v, ok := db.Load(key)
 	if !ok {
 		conn.WriteArray(0)
 		return
 	} else {
 
-		bt, ok := v.(*BitmapNode)
+		bt, ok := v.(*base.KeyNode)
 		if !ok {
 			msg := fmt.Sprintf("key %s not ok", key)
 			conn.WriteError(msg)
@@ -190,7 +191,7 @@ func GetSeqBitmap(seqSet *seqset.SeqSet, max int64) (*roaring64.Bitmap, error) {
 	return rb, nil
 }
 
-func Setbits(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
+func Setbits(conn redcon.Conn, cmd redcon.Command, db *sync.Map) {
 	if len(cmd.Args) < 4 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
@@ -214,13 +215,13 @@ func Setbits(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 			return
 		}
 
-		v, ok := bitmap.Load(key)
+		v, ok := db.Load(key)
 		if !ok {
 			conn.WriteInt64(int64(1))
 			return
 		} else {
 
-			bt, ok := v.(*BitmapNode)
+			bt, ok := v.(*base.KeyNode)
 			if !ok {
 				msg := fmt.Sprintf("key %s not ok", key)
 				conn.WriteError(msg)
@@ -232,6 +233,8 @@ func Setbits(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 			for _, number := range indexes {
 				rb.Remove(number)
 			}
+			ts := uint64(tsc.UnixNano())
+			bt.UpdatedAt = ts
 			bt.Lock.Unlock()
 		}
 	} else {
@@ -243,14 +246,14 @@ func Setbits(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 			return
 		}
 
-		v, ok := bitmap.Load(key)
+		v, ok := db.Load(key)
 		if !ok {
 			rb := roaring64.BitmapOf(indexes...)
-			bt := BitmapNode{Key: key, ExpireAt: 0, Bitmap: rb}
-			bitmap.Store(key, &bt)
+			bt := base.KeyNode{Key: key, KeyType: bitmapType, ExpireAt: 0, Bitmap: rb, UpdatedAt: 0}
+			db.Store(key, &bt)
 		} else {
 
-			bt, ok := v.(*BitmapNode)
+			bt, ok := v.(*base.KeyNode)
 			if !ok {
 				msg := fmt.Sprintf("key %s not ok", key)
 				conn.WriteError(msg)
@@ -262,6 +265,8 @@ func Setbits(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 			for _, number := range indexes {
 				rb.Add(number)
 			}
+			ts := uint64(tsc.UnixNano())
+			bt.UpdatedAt = ts
 			bt.Lock.Unlock()
 		}
 	}
@@ -303,7 +308,7 @@ func Getbits(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 		return
 	} else {
 
-		bt, ok := v.(*BitmapNode)
+		bt, ok := v.(*base.KeyNode)
 		if !ok {
 			msg := fmt.Sprintf("key %s not ok", key)
 			conn.WriteError(msg)
@@ -330,7 +335,7 @@ func Getbits(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 }
 
-func Bitcount(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
+func Bitcount(conn redcon.Conn, cmd redcon.Command, db *sync.Map) {
 
 	if len(cmd.Args) < 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -357,13 +362,13 @@ func Bitcount(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 		hasRange = true
 	}
 
-	v, ok := bitmap.Load(key)
+	v, ok := db.Load(key)
 	if !ok {
 		conn.WriteInt64(int64(1))
 		return
 	}
 
-	bt, ok := v.(*BitmapNode)
+	bt, ok := v.(*base.KeyNode)
 	if !ok {
 		msg := fmt.Sprintf("key %s not ok", key)
 		conn.WriteError(msg)
@@ -378,7 +383,7 @@ func Bitcount(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 	return
 }
 
-func Setbit(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
+func Setbit(conn redcon.Conn, cmd redcon.Command, db *sync.Map) {
 	if len(cmd.Args) != 4 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
@@ -392,14 +397,14 @@ func Setbit(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 		return
 	}
 
-	v, ok := bitmap.Load(key)
+	v, ok := db.Load(key)
 	if !ok {
 		rb := roaring64.New()
 		rb.Add(number)
-		bitmap.Store(key, rb)
+		db.Store(key, rb)
 	} else {
 
-		bt, ok := v.(*BitmapNode)
+		bt, ok := v.(*base.KeyNode)
 		if !ok {
 			msg := fmt.Sprintf("key %s not ok", key)
 			conn.WriteError(msg)
@@ -409,6 +414,8 @@ func Setbit(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 		bt.Lock.Lock()
 		rb := bt.Bitmap
 		rb.Add(number)
+		ts := uint64(tsc.UnixNano())
+		bt.UpdatedAt = ts
 		bt.Lock.Unlock()
 	}
 	//rb.Set()
@@ -423,7 +430,7 @@ func Setbit(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 	conn.WriteInt64(int64(number))
 }
 
-func Bitrange(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
+func Bitrange(conn redcon.Conn, cmd redcon.Command, db *sync.Map) {
 	if len(cmd.Args) != 4 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
@@ -447,7 +454,7 @@ func Bitrange(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 	results := []int64{}
 
-	v, ok := bitmap.Load(key)
+	v, ok := db.Load(key)
 	if !ok {
 		//rb := roaring64.BitmapOf(indexes...)
 		//bitmap.Store(key, rb)
@@ -455,7 +462,7 @@ func Bitrange(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 		return
 	} else {
 
-		bt, ok := v.(*BitmapNode)
+		bt, ok := v.(*base.KeyNode)
 		if !ok {
 			msg := fmt.Sprintf("key %s not ok", key)
 			conn.WriteError(msg)
@@ -483,7 +490,7 @@ func Bitrange(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 	}
 }
 
-func BitOfIndexes(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
+func BitOfIndexes(conn redcon.Conn, cmd redcon.Command, db *sync.Map) {
 
 	if len(cmd.Args) <= 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -503,14 +510,14 @@ func BitOfIndexes(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 	results := make([]int64, len(indexes))
 	values := map[int64]int64{}
 
-	v, ok := bitmap.Load(key)
+	v, ok := db.Load(key)
 	if !ok {
 		msg := fmt.Sprintf("key %s not exist", key)
 		conn.WriteError(msg)
 		return
 	} else {
 
-		bt, ok := v.(*BitmapNode)
+		bt, ok := v.(*base.KeyNode)
 		if !ok {
 			msg := fmt.Sprintf("key %s not ok", key)
 			conn.WriteError(msg)
@@ -564,7 +571,7 @@ func Bitindexof(rb *roaring64.Bitmap, number int64) int64 {
 	return -1
 }
 
-func BitIndexOf(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
+func BitIndexOf(conn redcon.Conn, cmd redcon.Command, db *sync.Map) {
 
 	if len(cmd.Args) < 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -580,13 +587,13 @@ func BitIndexOf(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 		return
 	}
 
-	v, ok := bitmap.Load(key)
+	v, ok := db.Load(key)
 	if !ok {
 		conn.WriteInt64(int64(-1))
 		return
 	}
 
-	bt, ok := v.(*BitmapNode)
+	bt, ok := v.(*base.KeyNode)
 	if !ok {
 		msg := fmt.Sprintf("key %s not ok", key)
 		conn.WriteError(msg)
@@ -601,7 +608,7 @@ func BitIndexOf(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 	return
 }
 
-func BitIndexesOf(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
+func BitIndexesOf(conn redcon.Conn, cmd redcon.Command, db *sync.Map) {
 
 	if len(cmd.Args) < 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -620,14 +627,14 @@ func BitIndexesOf(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 	values := []int64{}
 
-	v, ok := bitmap.Load(key)
+	v, ok := db.Load(key)
 	if !ok {
 		msg := fmt.Sprintf("key %s not exist", key)
 		conn.WriteError(msg)
 		return
 	} else {
 
-		bt, ok := v.(*BitmapNode)
+		bt, ok := v.(*base.KeyNode)
 		if !ok {
 			msg := fmt.Sprintf("key %s not ok", key)
 			conn.WriteError(msg)
@@ -679,7 +686,7 @@ func Bitindexesof(rb *roaring64.Bitmap, numbers []uint64) []int64 {
 	return results
 }
 
-func BitAnd(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
+func BitAnd(conn redcon.Conn, cmd redcon.Command, db *sync.Map) {
 
 	if len(cmd.Args) < 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -698,26 +705,26 @@ func BitAnd(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 		}
 	}
 
-	v, ok := bitmap.Load(key)
+	v, ok := db.Load(key)
 	if !ok {
 		conn.WriteArray(0)
 		return
 	}
 
-	bt, ok := v.(*BitmapNode)
+	bt, ok := v.(*base.KeyNode)
 	if !ok {
 		msg := fmt.Sprintf("key %s not ok", key)
 		conn.WriteError(msg)
 		return
 	}
 
-	andv, ok := bitmap.Load(andKey)
+	andv, ok := db.Load(andKey)
 	if !ok {
 		conn.WriteArray(0)
 		return
 	}
 
-	andBt, ok := andv.(*BitmapNode)
+	andBt, ok := andv.(*base.KeyNode)
 	if !ok {
 		msg := fmt.Sprintf("key %s not ok", key)
 		conn.WriteError(msg)
@@ -774,7 +781,7 @@ func Bitand(rb *roaring64.Bitmap, andRb *roaring64.Bitmap, count int64) []int64 
 	return results
 }
 
-func BitOr(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
+func BitOr(conn redcon.Conn, cmd redcon.Command, db *sync.Map) {
 
 	if len(cmd.Args) < 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -793,26 +800,26 @@ func BitOr(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 		}
 	}
 
-	v, ok := bitmap.Load(key)
+	v, ok := db.Load(key)
 	if !ok {
 		conn.WriteArray(0)
 		return
 	}
 
-	bt, ok := v.(*BitmapNode)
+	bt, ok := v.(*base.KeyNode)
 	if !ok {
 		msg := fmt.Sprintf("key %s not ok", key)
 		conn.WriteError(msg)
 		return
 	}
 
-	orv, ok := bitmap.Load(orKey)
+	orv, ok := db.Load(orKey)
 	if !ok {
 		conn.WriteArray(0)
 		return
 	}
 
-	orBt, ok := orv.(*BitmapNode)
+	orBt, ok := orv.(*base.KeyNode)
 	if !ok {
 		msg := fmt.Sprintf("key %s not ok", key)
 		conn.WriteError(msg)
@@ -869,7 +876,7 @@ func Bitor(rb *roaring64.Bitmap, orRb *roaring64.Bitmap, count int64) []int64 {
 	return results
 }
 
-func BitNot(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
+func BitNot(conn redcon.Conn, cmd redcon.Command, db *sync.Map) {
 
 	if len(cmd.Args) < 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -888,26 +895,26 @@ func BitNot(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 		}
 	}
 
-	v, ok := bitmap.Load(key)
+	v, ok := db.Load(key)
 	if !ok {
 		conn.WriteArray(0)
 		return
 	}
 
-	bt, ok := v.(*BitmapNode)
+	bt, ok := v.(*base.KeyNode)
 	if !ok {
 		msg := fmt.Sprintf("key %s not ok", key)
 		conn.WriteError(msg)
 		return
 	}
 
-	notv, ok := bitmap.Load(notKey)
+	notv, ok := db.Load(notKey)
 	if !ok {
 		conn.WriteArray(0)
 		return
 	}
 
-	notBt, ok := notv.(*BitmapNode)
+	notBt, ok := notv.(*base.KeyNode)
 	if !ok {
 		msg := fmt.Sprintf("key %s not ok", key)
 		conn.WriteError(msg)
@@ -969,7 +976,45 @@ func Bitnot(rb *roaring64.Bitmap, notRb *roaring64.Bitmap, count int64) []int64 
 	return results
 }
 
-func Getbit(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
+func check(kvdb *pebble.DB, key string) (string, error) {
+	msg := ""
+	metaInfo, closer, err := kvdb.Get([]byte(key))
+	if err != nil {
+		glog.Info(err)
+		//conn.WriteError("get key error")
+		//conn.WriteError("get key error")
+		msg = "get key error"
+		return msg, err
+	}
+
+	if err := closer.Close(); err != nil {
+		glog.Info(err)
+		msg = "close error"
+		return msg, err
+	}
+
+	obj := &pb.Value{}
+	proto.Unmarshal(metaInfo, obj)
+
+	if obj.ExpireAt > 0 {
+		ts := uint64(tsc.UnixNano())
+		if ts > obj.ExpireAt {
+			//err = kvdb.Delete([]byte(key), nil)
+			err = errors.New("key expired")
+			//conn.WriteNull()
+			return msg, err
+		}
+	}
+
+	if obj.Type != pb.KeyType_Bitmap {
+		msg = "wrong key type"
+		err = errors.New("wrong key type")
+		return msg, err
+	}
+	return msg, nil
+}
+
+func Getbit(conn redcon.Conn, cmd redcon.Command, db *sync.Map) {
 
 	if len(cmd.Args) != 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -985,14 +1030,21 @@ func Getbit(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 		return
 	}
 
-	v, ok := bitmap.Load(key)
+	//load key from db
+	// if value.type != bit
+	// 		return
+	// value = db.get(key)
+	// if value.expire
+	//
+
+	v, ok := db.Load(key)
 	if !ok {
 		//todo
 		msg := fmt.Sprintf("key %s not exist", key)
 		conn.WriteError(msg)
 		return
 	} else {
-		bt, ok := v.(*BitmapNode)
+		bt, ok := v.(*base.KeyNode)
 		if !ok {
 			msg := fmt.Sprintf("key %s not ok", key)
 			conn.WriteError(msg)

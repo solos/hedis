@@ -1,9 +1,11 @@
 package kv
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/cockroachdb/pebble"
 	"github.com/golang/glog"
@@ -12,6 +14,7 @@ import (
 	"github.com/templexxx/tsc"
 	"github.com/tidwall/redcon"
 
+	"hedis/internal/base"
 	pb "hedis/internal/proto/types"
 )
 
@@ -80,16 +83,23 @@ func SelectDB(conn redcon.Conn, cmd redcon.Command) {
 	conn.WriteString("OK")
 }
 
-func Set(conn redcon.Conn, cmd redcon.Command, db *pebble.DB) {
+func Set(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
 	if len(cmd.Args) < 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
 	}
 
-	key := cmd.Args[1]
-	value := cmd.Args[2]
+	key := string(cmd.Args[1])
+	value := string(cmd.Args[2])
 
-	compressedData := snappy.Encode(nil, value)
+	_, ok := db.Load(key)
+	if ok {
+		msg := "wrong type"
+		conn.WriteError(msg)
+		return
+	}
+
+	compressedData := snappy.Encode(nil, []byte(value))
 	obj := &pb.Value{Value: []byte(compressedData), ExpireAt: uint64(0)}
 
 	if len(cmd.Args) == 5 {
@@ -111,7 +121,7 @@ func Set(conn redcon.Conn, cmd redcon.Command, db *pebble.DB) {
 		return
 	}
 
-	if err := db.Set(key, s, pebble.NoSync); err != nil {
+	if err := kvdb.Set([]byte(key), s, pebble.NoSync); err != nil {
 		glog.Info(err)
 		conn.WriteError("Set value error")
 		return
@@ -119,15 +129,22 @@ func Set(conn redcon.Conn, cmd redcon.Command, db *pebble.DB) {
 	conn.WriteString("OK")
 }
 
-func Incr(conn redcon.Conn, cmd redcon.Command, db *pebble.DB) {
+func Incr(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
 	if len(cmd.Args) < 2 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
 	}
 
-	key := cmd.Args[1]
+	key := string(cmd.Args[1])
 
-	value, closer, err := db.Get(key)
+	_, ok := db.Load(key)
+	if ok {
+		msg := "wrong type"
+		conn.WriteError(msg)
+		return
+	}
+
+	value, closer, err := kvdb.Get([]byte(key))
 	if err != nil {
 		glog.Info(err)
 		fmt.Println(key)
@@ -147,7 +164,7 @@ func Incr(conn redcon.Conn, cmd redcon.Command, db *pebble.DB) {
 	if obj.ExpireAt > 0 {
 		ts := uint64(tsc.UnixNano())
 		if ts > obj.ExpireAt {
-			err = db.Delete(key, nil)
+			err = kvdb.Delete([]byte(key), nil)
 			if err != nil {
 				fmt.Println(err)
 			}
@@ -180,7 +197,7 @@ func Incr(conn redcon.Conn, cmd redcon.Command, db *pebble.DB) {
 		return
 	}
 
-	if err := db.Set(key, s, pebble.NoSync); err != nil {
+	if err := kvdb.Set([]byte(key), s, pebble.NoSync); err != nil {
 		glog.Info(err)
 		conn.WriteError("Set value error")
 		return
@@ -188,13 +205,13 @@ func Incr(conn redcon.Conn, cmd redcon.Command, db *pebble.DB) {
 	conn.WriteString("OK")
 }
 
-func IncrBy(conn redcon.Conn, cmd redcon.Command, db *pebble.DB) {
+func IncrBy(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
 	if len(cmd.Args) < 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
 	}
 
-	key := cmd.Args[1]
+	key := string(cmd.Args[1])
 	_amount := cmd.Args[2]
 
 	amount, err := strconv.ParseUint(string(_amount), 10, 64)
@@ -203,7 +220,14 @@ func IncrBy(conn redcon.Conn, cmd redcon.Command, db *pebble.DB) {
 		return
 	}
 
-	value, closer, err := db.Get(key)
+	_, ok := db.Load(key)
+	if ok {
+		msg := "wrong type"
+		conn.WriteError(msg)
+		return
+	}
+
+	value, closer, err := kvdb.Get([]byte(key))
 	if err != nil {
 		glog.Info(err)
 		fmt.Println(key)
@@ -223,7 +247,7 @@ func IncrBy(conn redcon.Conn, cmd redcon.Command, db *pebble.DB) {
 	if obj.ExpireAt > 0 {
 		ts := uint64(tsc.UnixNano())
 		if ts > obj.ExpireAt {
-			err = db.Delete(key, nil)
+			err = kvdb.Delete([]byte(key), nil)
 			if err != nil {
 				fmt.Println(err)
 			}
@@ -256,7 +280,7 @@ func IncrBy(conn redcon.Conn, cmd redcon.Command, db *pebble.DB) {
 		return
 	}
 
-	if err := db.Set(key, s, pebble.NoSync); err != nil {
+	if err := kvdb.Set([]byte(key), s, pebble.NoSync); err != nil {
 		glog.Info(err)
 		conn.WriteError("Set value error")
 		return
@@ -264,17 +288,24 @@ func IncrBy(conn redcon.Conn, cmd redcon.Command, db *pebble.DB) {
 	conn.WriteString("OK")
 }
 
-func Get(conn redcon.Conn, cmd redcon.Command, db *pebble.DB) {
+func Get(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
 	if len(cmd.Args) != 2 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
 	}
 
-	key := cmd.Args[1]
+	key := string(cmd.Args[1])
 
-	value, closer, err := db.Get(key)
+	_, ok := db.Load(key)
+	if ok {
+		msg := "wrong type"
+		conn.WriteError(msg)
+		return
+	}
+
+	value, closer, err := kvdb.Get([]byte(key))
 	if err != nil {
-		glog.Info(err)
+		//glog.Info(err)
 		conn.WriteError("get key error")
 		return
 	}
@@ -290,9 +321,9 @@ func Get(conn redcon.Conn, cmd redcon.Command, db *pebble.DB) {
 	if obj.ExpireAt > 0 {
 		ts := uint64(tsc.UnixNano())
 		if ts > obj.ExpireAt {
-			err = db.Delete(key, nil)
+			err = kvdb.Delete([]byte(key), nil)
 			if err != nil {
-				fmt.Println(err)
+				glog.Error(err)
 			}
 			conn.WriteNull()
 			return
@@ -305,4 +336,41 @@ func Get(conn redcon.Conn, cmd redcon.Command, db *pebble.DB) {
 		return
 	}
 	conn.WriteBulk([]byte(originalData))
+}
+
+func Del(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
+	if len(cmd.Args) != 2 {
+		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
+		return
+	}
+
+	key := string(cmd.Args[1])
+
+	v, ok := db.Load(key)
+	if ok {
+		//db.Delete(key)
+		//todo clear kv db
+		node, ok := v.(*base.KeyNode)
+		if !ok {
+			err := errors.New("item not key node")
+			glog.Error(err)
+			msg := err.Error()
+			conn.WriteError(msg)
+			return
+		}
+		node.Lock.Lock()
+		node.ExpireAt = 1
+		node.Lock.Unlock()
+		conn.WriteString("OK")
+		return
+	}
+
+	err := kvdb.Delete([]byte(key), nil)
+	if err != nil {
+		glog.Error(err)
+		msg := err.Error()
+		conn.WriteError(msg)
+		return
+	}
+	conn.WriteString("OK")
 }
