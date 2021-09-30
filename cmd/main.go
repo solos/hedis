@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"fmt"
 	"log"
+	"os"
+	"os/signal"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	//"github.com/cockroachdb/pebble"
@@ -240,100 +243,136 @@ func main() {
 	}()
 
 	go log.Printf("started server at %s", addr)
-	err := redcon.ListenAndServe(addr,
-		func(conn redcon.Conn, cmd redcon.Command) {
 
-			defer func() {
-				if err := recover(); err != nil {
-					stack := StackTrace(false)
-					//sentry.CaptureMessage(stack)
-					glog.Info("异常处理, msg:%s 出错日志 => %s", stack, err)
+	ch := make(chan os.Signal)
+	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-ch
+
+		for _, v := range kvdbs {
+			if v != nil {
+				v.Flush()
+				v.Close()
+			}
+		}
+
+		for _, v := range listDBs {
+			if v != nil {
+				v.Flush()
+				v.Close()
+			}
+		}
+
+		for _, v := range bitdbs {
+			if v != nil {
+				v.Flush()
+				v.Close()
+			}
+		}
+
+		os.Exit(1)
+	}()
+
+	go func() {
+		err := redcon.ListenAndServe(addr,
+			func(conn redcon.Conn, cmd redcon.Command) {
+
+				defer func() {
+					if err := recover(); err != nil {
+						//stack := StackTrace(false)
+						//sentry.CaptureMessage(stack)
+						glog.Info("异常处理, msg:%s ", err)
+					}
+				}()
+
+				index := getDBIndex(conn)
+				db := &maps[index]
+				kvdb := kvdbs[index]
+
+				switch strings.ToLower(string(cmd.Args[0])) {
+				default:
+					conn.WriteError("ERR unknown command '" + string(cmd.Args[0]) + "'")
+				case "ping":
+					conn.WriteString("PONG")
+				case "quit":
+					conn.WriteString("OK")
+					conn.Close()
+				case "select":
+					funcs.SelectDB(conn, cmd)
+				case "getbit":
+					bitmap.Getbit(conn, cmd, db)
+				case "bitofindexes":
+					bitmap.BitOfIndexes(conn, cmd, db)
+				case "bitindexof":
+					bitmap.BitIndexOf(conn, cmd, db)
+				case "bitindexesof":
+					bitmap.BitIndexesOf(conn, cmd, db)
+				case "bitand":
+					bitmap.BitAnd(conn, cmd, db)
+				case "bitor":
+					bitmap.BitOr(conn, cmd, db)
+				case "bitnot":
+					bitmap.BitNot(conn, cmd, db)
+				case "bitcount":
+					bitmap.Bitcount(conn, cmd, db)
+				case "bitseq":
+					bitmap.Bitseq(conn, cmd, db)
+				case "getbits":
+					bitmap.Getbits(conn, cmd, db)
+				case "setbits":
+					bitmap.Setbits(conn, cmd, db)
+				case "setbit":
+					bitmap.Setbit(conn, cmd, db)
+				case "bitrange":
+					bitmap.Bitrange(conn, cmd, db)
+				case "set":
+					kv.Set(conn, cmd, db, kvdb)
+				case "get":
+					kv.Get(conn, cmd, db, kvdb)
+				case "incr":
+					kv.Incr(conn, cmd, db, kvdb)
+				case "incrby":
+					kv.Incr(conn, cmd, db, kvdb)
+				case "del":
+					kv.Del(conn, cmd, db, kvdb)
+				case "publish":
+					index := getDBIndex(conn)
+					ps := &pses[index]
+					funcs.Publish(conn, cmd, ps)
+				case "subscribe", "psubscribe":
+					index := getDBIndex(conn)
+					ps := &pses[index]
+					funcs.Subscribe(conn, cmd, ps)
+				case "lpush":
+					kv.LPush(conn, cmd, db, kvdb)
+				case "lpop":
+					kv.LPop(conn, cmd, db, kvdb)
+				case "rpush":
+					kv.RPush(conn, cmd, db, kvdb)
+				case "rpop":
+					kv.RPop(conn, cmd, db, kvdb)
 				}
-			}()
+			},
+			func(conn redcon.Conn) bool {
+				// Use this function to accept or deny the connection.
+				// log.Printf("accept: %s", conn.RemoteAddr())
+				return true
+			},
+			func(conn redcon.Conn, err error) {
+				// This is called when the connection has been closed
+				if err != nil {
+					fmt.Println(err)
+					glog.Info(err)
+				}
+			},
+		)
+		if err != nil {
+			glog.Info(err)
+		}
 
-			index := getDBIndex(conn)
-			db := &maps[index]
-			kvdb := kvdbs[index]
+	}()
 
-			switch strings.ToLower(string(cmd.Args[0])) {
-			default:
-				conn.WriteError("ERR unknown command '" + string(cmd.Args[0]) + "'")
-			case "ping":
-				conn.WriteString("PONG")
-			case "quit":
-				conn.WriteString("OK")
-				conn.Close()
-			case "select":
-				funcs.SelectDB(conn, cmd)
-			case "getbit":
-				bitmap.Getbit(conn, cmd, db)
-			case "bitofindexes":
-				bitmap.BitOfIndexes(conn, cmd, db)
-			case "bitindexof":
-				bitmap.BitIndexOf(conn, cmd, db)
-			case "bitindexesof":
-				bitmap.BitIndexesOf(conn, cmd, db)
-			case "bitand":
-				bitmap.BitAnd(conn, cmd, db)
-			case "bitor":
-				bitmap.BitOr(conn, cmd, db)
-			case "bitnot":
-				bitmap.BitNot(conn, cmd, db)
-			case "bitcount":
-				bitmap.Bitcount(conn, cmd, db)
-			case "bitseq":
-				bitmap.Bitseq(conn, cmd, db)
-			case "getbits":
-				bitmap.Getbits(conn, cmd, db)
-			case "setbits":
-				bitmap.Setbits(conn, cmd, db)
-			case "setbit":
-				bitmap.Setbit(conn, cmd, db)
-			case "bitrange":
-				bitmap.Bitrange(conn, cmd, db)
-			case "set":
-				kv.Set(conn, cmd, db, kvdb)
-			case "get":
-				kv.Get(conn, cmd, db, kvdb)
-			case "incr":
-				kv.Incr(conn, cmd, db, kvdb)
-			case "incrby":
-				kv.Incr(conn, cmd, db, kvdb)
-			case "del":
-				kv.Del(conn, cmd, db, kvdb)
-			case "publish":
-				index := getDBIndex(conn)
-				ps := &pses[index]
-				funcs.Publish(conn, cmd, ps)
-			case "subscribe", "psubscribe":
-				index := getDBIndex(conn)
-				ps := &pses[index]
-				funcs.Subscribe(conn, cmd, ps)
-			case "lpush":
-				kv.LPush(conn, cmd, db, kvdb)
-			case "lpop":
-				kv.LPop(conn, cmd, db, kvdb)
-			case "rpush":
-				kv.RPush(conn, cmd, db, kvdb)
-			case "rpop":
-				kv.RPop(conn, cmd, db, kvdb)
-			}
-		},
-		func(conn redcon.Conn) bool {
-			// Use this function to accept or deny the connection.
-			// log.Printf("accept: %s", conn.RemoteAddr())
-			return true
-		},
-		func(conn redcon.Conn, err error) {
-			// This is called when the connection has been closed
-			if err != nil {
-				glog.Info(err)
-			}
-		},
-	)
-	if err != nil {
-		glog.Info(err)
-	}
+	select {}
 
 }
 
@@ -356,4 +395,8 @@ func getDBIndex(conn redcon.Conn) uint32 {
 		index = uint32(0)
 	}
 	return index
+}
+
+func cleanup() {
+	fmt.Println("clean up")
 }
