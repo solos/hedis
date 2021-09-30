@@ -146,6 +146,29 @@ func Incr(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
 
 	value, closer, err := kvdb.Get([]byte(key))
 	if err != nil {
+
+		if err == pebble.ErrNotFound {
+
+			newValue := strconv.FormatUint(1, 10)
+			compressedData := snappy.Encode(nil, []byte(newValue))
+			newObj := &pb.Value{Value: []byte(compressedData), ExpireAt: uint64(0)}
+
+			s, err := proto.Marshal(newObj)
+			if err != nil {
+				conn.WriteError("Set value error")
+				return
+			}
+
+			if err := kvdb.Set([]byte(key), s, pebble.NoSync); err != nil {
+				glog.Info(err)
+				conn.WriteError("Set value error")
+				return
+			}
+
+			conn.WriteInt(1)
+			return
+		}
+
 		glog.Info(err)
 		fmt.Println(key)
 		conn.WriteError("get key error")
@@ -202,7 +225,7 @@ func Incr(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
 		conn.WriteError("Set value error")
 		return
 	}
-	conn.WriteString("OK")
+	conn.WriteInt(int(x))
 }
 
 func IncrBy(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
@@ -229,6 +252,28 @@ func IncrBy(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB)
 
 	value, closer, err := kvdb.Get([]byte(key))
 	if err != nil {
+		//if not exist
+		//write
+		if err == pebble.ErrNotFound {
+
+			newValue := strconv.FormatUint(amount, 10)
+			compressedData := snappy.Encode(nil, []byte(newValue))
+			newObj := &pb.Value{Value: []byte(compressedData), ExpireAt: uint64(0)}
+
+			s, err := proto.Marshal(newObj)
+			if err != nil {
+				conn.WriteError("Set value error")
+				return
+			}
+
+			if err := kvdb.Set([]byte(key), s, pebble.NoSync); err != nil {
+				glog.Info(err)
+				conn.WriteError("Set value error")
+				return
+			}
+			conn.WriteInt(int(amount))
+			return
+		}
 		glog.Info(err)
 		fmt.Println(key)
 		conn.WriteError("get key error")
@@ -285,7 +330,7 @@ func IncrBy(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB)
 		conn.WriteError("Set value error")
 		return
 	}
-	conn.WriteString("OK")
+	conn.WriteInt(int(x))
 }
 
 func Get(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
