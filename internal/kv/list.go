@@ -25,7 +25,6 @@ func getValue(key []byte, kvdb *pebble.DB) (string, error) {
 	value, closer, err := kvdb.Get(key)
 	if err != nil {
 		//glog.Info(err)
-		fmt.Println(string(key))
 		fmt.Println(err)
 		return "", err
 	}

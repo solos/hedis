@@ -210,20 +210,23 @@ func Setbits(conn redcon.Conn, cmd redcon.Command, db *sync.Map) {
 	if !status {
 		indexes, err := getIndexes(args)
 		if err != nil {
-			msg := fmt.Sprintf("key %s not ok", key)
-			conn.WriteError(msg)
+			//msg := fmt.Sprintf("key %s get indexes error %s", key, err.Error())
+			//conn.WriteError(msg)
+			number := 1
+			conn.WriteInt64(int64(number))
 			return
 		}
 
 		v, ok := db.Load(key)
 		if !ok {
-			conn.WriteInt64(int64(1))
+			msg := fmt.Sprintf("setbits: key %s not exist", key)
+			conn.WriteError(msg)
 			return
 		} else {
 
 			bt, ok := v.(*base.KeyNode)
 			if !ok {
-				msg := fmt.Sprintf("key %s not ok", key)
+				msg := fmt.Sprintf("key %s is not key node", key)
 				conn.WriteError(msg)
 				return
 			}
@@ -241,7 +244,7 @@ func Setbits(conn redcon.Conn, cmd redcon.Command, db *sync.Map) {
 
 		indexes, err := getIndexes(args)
 		if err != nil {
-			msg := fmt.Sprintf("key %s not ok", key)
+			msg := fmt.Sprintf("key %s get indexes error %s", key, err.Error())
 			conn.WriteError(msg)
 			return
 		}
@@ -249,13 +252,14 @@ func Setbits(conn redcon.Conn, cmd redcon.Command, db *sync.Map) {
 		v, ok := db.Load(key)
 		if !ok {
 			rb := roaring64.BitmapOf(indexes...)
-			bt := base.KeyNode{Key: key, KeyType: bitmapType, ExpireAt: 0, Bitmap: rb, UpdatedAt: 0}
+			ts := uint64(tsc.UnixNano())
+			bt := base.KeyNode{Key: key, KeyType: bitmapType, ExpireAt: 0, Bitmap: rb, UpdatedAt: ts}
 			db.Store(key, &bt)
 		} else {
 
 			bt, ok := v.(*base.KeyNode)
 			if !ok {
-				msg := fmt.Sprintf("key %s not ok", key)
+				msg := fmt.Sprintf("key %s is not keynode", key)
 				conn.WriteError(msg)
 				return
 			}
@@ -297,20 +301,21 @@ func Getbits(conn redcon.Conn, cmd redcon.Command, bitmap *sync.Map) {
 
 	indexes, err := getIndexes(args)
 	if err != nil {
-		msg := fmt.Sprintf("key %s not ok", key)
+		msg := fmt.Sprintf("key %s get indexes error %s", key, err.Error())
 		conn.WriteError(msg)
 		return
 	}
 
 	v, ok := bitmap.Load(key)
 	if !ok {
-		conn.WriteInt64(int64(1))
+		msg := fmt.Sprintf("getbits: key %s not exist", key)
+		conn.WriteError(msg)
 		return
 	} else {
 
 		bt, ok := v.(*base.KeyNode)
 		if !ok {
-			msg := fmt.Sprintf("key %s not ok", key)
+			msg := fmt.Sprintf("getbits: key %s is not key node", key)
 			conn.WriteError(msg)
 			return
 		}
@@ -364,7 +369,7 @@ func Bitcount(conn redcon.Conn, cmd redcon.Command, db *sync.Map) {
 
 	v, ok := db.Load(key)
 	if !ok {
-		conn.WriteInt64(int64(1))
+		conn.WriteError("key not exist")
 		return
 	}
 
@@ -401,7 +406,9 @@ func Setbit(conn redcon.Conn, cmd redcon.Command, db *sync.Map) {
 	if !ok {
 		rb := roaring64.New()
 		rb.Add(number)
-		db.Store(key, rb)
+		ts := uint64(tsc.UnixNano())
+		bt := base.KeyNode{Key: key, KeyType: bitmapType, ExpireAt: 0, Bitmap: rb, UpdatedAt: ts}
+		db.Store(key, &bt)
 	} else {
 
 		bt, ok := v.(*base.KeyNode)
@@ -815,8 +822,10 @@ func BitOr(conn redcon.Conn, cmd redcon.Command, db *sync.Map) {
 
 	orv, ok := db.Load(orKey)
 	if !ok {
-		conn.WriteArray(0)
-		return
+		//conn.WriteArray(0)
+		rb := roaring64.New()
+		ts := uint64(tsc.UnixNano())
+		orv = &base.KeyNode{Key: orKey, KeyType: bitmapType, ExpireAt: 0, Bitmap: rb, UpdatedAt: ts}
 	}
 
 	orBt, ok := orv.(*base.KeyNode)
@@ -910,8 +919,10 @@ func BitNot(conn redcon.Conn, cmd redcon.Command, db *sync.Map) {
 
 	notv, ok := db.Load(notKey)
 	if !ok {
-		conn.WriteArray(0)
-		return
+		//conn.WriteArray(0)
+		rb := roaring64.New()
+		ts := uint64(tsc.UnixNano())
+		notv = &base.KeyNode{Key: notKey, KeyType: bitmapType, ExpireAt: 0, Bitmap: rb, UpdatedAt: ts}
 	}
 
 	notBt, ok := notv.(*base.KeyNode)

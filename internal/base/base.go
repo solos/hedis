@@ -22,6 +22,7 @@ type KeyNode struct {
 	KeyType     string
 	ExpireAt    uint64
 	UpdatedAt   uint64
+	SyncedAt    uint64
 	Bitmap      *roaring64.Bitmap
 	LeftBitmap  *roaring64.Bitmap
 	RightBitmap *roaring64.Bitmap

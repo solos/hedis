@@ -15,17 +15,20 @@ func TestGetSeqFromRB(t *testing.T) {
 		roaring64.BitmapOf(1, 2, 3, 4, 5, 100, 1000),
 		roaring64.BitmapOf(5, 100, 1000, 10000),
 		roaring64.BitmapOf(1000, 1002, 1003, 1004, 1005, 1006),
+		roaring64.BitmapOf(1000, 1002, 1003, 1004, 1005, 1006),
 	}
 	seqRbList := []*roaring64.Bitmap{
 		roaring64.BitmapOf(1, 2, 3),
 		roaring64.BitmapOf(2, 3),
 		roaring64.BitmapOf(3, 5),
+		roaring64.BitmapOf(3, 3),
 	}
 
 	expectedList := [][]int64{
 		[]int64{1, 1, 2, 2, 3, 3},
 		[]int64{2, 100, 3, 1000},
 		[]int64{3, 1003, 5, 1005},
+		[]int64{3, 1003},
 	}
 
 	for i, _ := range rbList {

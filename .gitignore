@@ -1,3 +1,7 @@
 main
 .idea
 vendor
+bitdb
+listdb
+db
+hedis

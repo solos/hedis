@@ -18,6 +18,7 @@ import (
 	"github.com/golang/glog"
 	"github.com/golang/protobuf/proto"
 	"github.com/golang/snappy"
+	"github.com/templexxx/tsc"
 	"github.com/tidwall/redcon"
 
 	"hedis/internal/base"
@@ -31,17 +32,14 @@ import (
 
 var addr = ":6380"
 
-func loadStore(bitmaps []sync.Map, bitdbs []*pebble.DB) error {
+func loadStore(maps []*sync.Map, bitdbs []*pebble.DB) error {
 	i := 0
 	for i < 16 {
-		fmt.Println(i)
-		bt := bitmaps[i]
+		bt := maps[i]
 		db := bitdbs[i]
 
-		fmt.Println("load db %d", i)
 		iter := db.NewIter(nil)
 		for iter.First(); iter.Valid(); iter.Next() {
-			fmt.Printf("%s\n", iter.Key())
 			key := iter.Key()
 			v := iter.Value()
 			obj := &pb.Value{}
@@ -51,8 +49,8 @@ func loadStore(bitmaps []sync.Map, bitdbs []*pebble.DB) error {
 				return err
 			}
 
-			fmt.Println("OK")
 			expireAt := obj.ExpireAt
+			ts := uint64(tsc.UnixNano())
 
 			_keyType := obj.Type
 			keyType := ""
@@ -92,8 +90,9 @@ func loadStore(bitmaps []sync.Map, bitdbs []*pebble.DB) error {
 				}
 				rb := roaring64.New()
 				rb.ReadFrom(bytes.NewReader(originalData))
-				node := base.KeyNode{Key: string(key), KeyType: keyType, ExpireAt: expireAt, Bitmap: rb}
+				node := base.KeyNode{Key: string(key), KeyType: keyType, ExpireAt: expireAt, Bitmap: rb, UpdatedAt: ts, SyncedAt: ts}
 				bt.Store(string(key), &node)
+
 			default:
 			}
 
@@ -130,18 +129,17 @@ func main() {
 	*/
 	//expireMaps := make([]sync.Map, 256)
 
-	kvdbs := make([]*pebble.DB, 256)
-	maps := make([]sync.Map, 256)
-	bitMaps := make([]sync.Map, 256)
+	kvdbs := make([]*pebble.DB, 64)
+	maps := make([]*sync.Map, 64)
 	//listMaps := make([]sync.Map, 256)
 	//dictMaps := make([]sync.Map, 256)
 	//setMaps := make([]sync.Map, 256)
 	//zsetMaps := make([]sync.Map, 256)
 
 	//info map
-	pses := make([]redcon.PubSub, 256)
-	bitdbs := make([]*pebble.DB, 256)
-	listDBs := make([]*pebble.DB, 256)
+	pses := make([]redcon.PubSub, 64)
+	bitdbs := make([]*pebble.DB, 64)
+	listDBs := make([]*pebble.DB, 64)
 
 	dbOptions := &pebble.Options{
 		Cache:                    pebble.NewCache(int64(2048 * 1024 * 1024 / 2)),
@@ -151,6 +149,8 @@ func main() {
 	}
 	i := 0
 	for i < 16 {
+		var mp sync.Map
+		maps[i] = &mp
 		path := fmt.Sprintf("db/%d", i)
 		db, err := pebble.Open(path, dbOptions)
 		if err != nil {
@@ -158,7 +158,6 @@ func main() {
 		}
 		kvdbs[i] = db
 		i += 1
-		fmt.Println(i)
 	}
 
 	i = 0
@@ -166,12 +165,10 @@ func main() {
 		path := fmt.Sprintf("listdb/%d", i)
 		db, err := pebble.Open(path, dbOptions)
 		if err != nil {
-			fmt.Println("list")
 			glog.Info(err)
 		}
 		listDBs[i] = db
 		i += 1
-		fmt.Println(i)
 	}
 
 	i = 0
@@ -183,59 +180,79 @@ func main() {
 		}
 		bitdbs[i] = db
 		i += 1
-		fmt.Println(i)
 	}
 
-	//loadStore(bitmaps, bitdbs)
+	loadStore(maps, bitdbs)
 
 	go func() {
-		t1 := time.NewTicker(5 * time.Second)
+		t1 := time.NewTicker(60 * time.Second)
 		for {
 
 			select {
 			case <-t1.C:
-				for i := range bitMaps {
-					bt := bitMaps[i]
+				for i := range maps {
+					bt := maps[i]
 					db := bitdbs[i]
+					//last_synced
+					//if key last_updated > last_synced then sync else continue
 
+					if bt == nil {
+						continue
+					}
+
+					//db last updated
 					bt.Range(func(key, value interface{}) bool {
 
 						keyName, _ := key.(string)
 						v, ok := value.(*base.KeyNode)
 						if !ok {
-							fmt.Println("not ok")
 							return true
 						}
 
-						buf := new(bytes.Buffer)
-						v.Lock.RLock()
-						bit := v.Bitmap
-						bit.WriteTo(buf)
-						v.Lock.RUnlock()
+						keyType := v.KeyType
+						switch keyType {
+						case "bitmap":
 
-						compressedData := snappy.Encode(nil, buf.Bytes())
-						obj := &pb.Value{
-							Key:      keyName,
-							Type:     pb.KeyType_Bitmap,
-							Value:    []byte(compressedData),
-							ExpireAt: uint64(0),
+							synced := v.SyncedAt
+							updated := v.UpdatedAt
+
+							if synced >= updated {
+								return true
+							}
+
+							buf := new(bytes.Buffer)
+							v.Lock.RLock()
+							bit := v.Bitmap
+							bit.WriteTo(buf)
+							v.Lock.RUnlock()
+
+							compressedData := snappy.Encode(nil, buf.Bytes())
+							obj := &pb.Value{
+								Key:      keyName,
+								Type:     pb.KeyType_Bitmap,
+								Value:    []byte(compressedData),
+								ExpireAt: uint64(0),
+							}
+
+							s, err := proto.Marshal(obj)
+							if err != nil {
+								glog.Info(err)
+								return false
+							}
+
+							if err := db.Set([]byte(keyName), s, pebble.Sync); err != nil {
+								glog.Info(err)
+								return false
+							}
+
+							v.Lock.Lock()
+							v.SyncedAt = updated
+							v.Lock.Unlock()
+							return true
+						default:
 						}
-
-						s, err := proto.Marshal(obj)
-						if err != nil {
-							glog.Info(err)
-							return false
-						}
-
-						fmt.Println("save s %s", keyName)
-						if err := db.Set([]byte(keyName), s, pebble.Sync); err != nil {
-							glog.Info(err)
-							fmt.Println(err)
-							return false
-						}
-
-						//m[fmt.Sprint(key)] = value
 						return true
+
 					})
 				}
 			}
@@ -274,19 +291,19 @@ func main() {
 	}()
 
 	go func() {
+		defer func() {
+			if err := recover(); err != nil {
+				//stack := StackTrace(false)
+				//sentry.CaptureMessage(stack)
+				glog.Info("异常处理, msg:%s ", err)
+			}
+		}()
+
 		err := redcon.ListenAndServe(addr,
 			func(conn redcon.Conn, cmd redcon.Command) {
 
-				defer func() {
-					if err := recover(); err != nil {
-						//stack := StackTrace(false)
-						//sentry.CaptureMessage(stack)
-						glog.Info("异常处理, msg:%s ", err)
-					}
-				}()
-
 				index := getDBIndex(conn)
-				db := &maps[index]
+				db := maps[index]
 				kvdb := kvdbs[index]
 
 				switch strings.ToLower(string(cmd.Args[0])) {
@@ -361,7 +378,6 @@ func main() {
 			func(conn redcon.Conn, err error) {
 				// This is called when the connection has been closed
 				if err != nil {
-					fmt.Println(err)
 					glog.Info(err)
 				}
 			},

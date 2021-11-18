@@ -4,15 +4,15 @@ go 1.17
 
 require (
 	github.com/RoaringBitmap/roaring v0.9.4
-	github.com/cockroachdb/pebble v0.0.0-20210331181633-27fc006b8bfb
+	github.com/cockroachdb/pebble v0.0.0-20211104223021-32634c4b4caf
 	github.com/deckarep/golang-set v1.7.1
-	github.com/golang/glog v0.0.0-20160126235308-23def4e6c14b
+	github.com/golang/glog v1.0.0
 	github.com/golang/protobuf v1.5.2
 	github.com/golang/snappy v0.0.4
 	github.com/lni/dragonboat/v3 v3.3.4
 	github.com/lni/goutils v1.3.0
-	github.com/templexxx/tsc v0.0.3
-	github.com/tidwall/redcon v1.4.1
+	github.com/templexxx/tsc v1.1.1
+	github.com/tidwall/redcon v1.4.2
 )
 
 require (
@@ -43,13 +43,13 @@ require (
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/sean-/seed v0.0.0-20170313163322-e2103e2c3529 // indirect
 	github.com/templexxx/cpu v0.0.8-0.20200904080713-862a179c181c // indirect
-	github.com/tidwall/btree v0.4.2 // indirect
-	github.com/tidwall/match v1.0.3 // indirect
+	github.com/tidwall/btree v0.6.1 // indirect
+	github.com/tidwall/match v1.1.1 // indirect
 	github.com/valyala/fastrand v1.0.0 // indirect
 	github.com/valyala/histogram v1.0.1 // indirect
 	golang.org/x/crypto v0.0.0-20191011191535-87dc89f01550 // indirect
 	golang.org/x/exp v0.0.0-20200513190911-00229845015e // indirect
 	golang.org/x/net v0.0.0-20200520004742-59133d7f0dd7 // indirect
-	golang.org/x/sys v0.0.0-20210304124612-50617c2ba197 // indirect
+	golang.org/x/sys v0.0.0-20210909193231-528a39cd75f3 // indirect
 	google.golang.org/protobuf v1.26.0 // indirect
 )
