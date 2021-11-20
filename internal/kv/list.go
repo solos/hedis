@@ -5,11 +5,9 @@ import (
 	"encoding/binary"
 	"fmt"
 	"strconv"
-	"sync"
 
 	"github.com/RoaringBitmap/roaring/roaring64"
 	"github.com/cockroachdb/pebble"
-	"github.com/golang/glog"
 	"github.com/golang/protobuf/proto"
 	"github.com/golang/snappy"
 	"github.com/tidwall/redcon"
@@ -17,20 +15,17 @@ import (
 	"hedis/internal/base"
 	pb "hedis/internal/proto/types"
 	"hedis/internal/snowflake"
+	"hedis/internal/store"
 )
 
 const keyType = "list"
 
-func getValue(key []byte, kvdb *pebble.DB) (string, error) {
-	value, closer, err := kvdb.Get(key)
+func getValue(index int, key string) (string, error) {
+
+	value, err := store.Get(index, key)
 	if err != nil {
 		//glog.Info(err)
 		fmt.Println(err)
-		return "", err
-	}
-
-	if err := closer.Close(); err != nil {
-		glog.Info(err)
 		return "", err
 	}
 
@@ -84,7 +79,7 @@ func bytesToInt(b []byte) uint64 {
 	return x
 }
 
-func addToList(key string, values []string, kvdb *pebble.DB) ([]uint64, error) {
+func addToList(index int, key string, values []string) ([]uint64, error) {
 	seqIds := []uint64{}
 	//batch := pebble.Batch{}
 	for _, item := range values {
@@ -110,7 +105,7 @@ func addToList(key string, values []string, kvdb *pebble.DB) ([]uint64, error) {
 			return seqIds, err
 		}
 
-		kvdb.Set([]byte(itemKey), s, pebble.NoSync)
+		store.Set(index, itemKey, s, pebble.NoSync)
 		/*
 			 err != nil {
 				glog.Info(err)
@@ -122,7 +117,7 @@ func addToList(key string, values []string, kvdb *pebble.DB) ([]uint64, error) {
 	return seqIds, nil
 }
 
-func LPush(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
+func LPush(index int, conn redcon.Conn, cmd redcon.Command) {
 	if len(cmd.Args) < 2 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
@@ -138,11 +133,11 @@ func LPush(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) 
 		return
 	}
 
-	v, ok := db.Load(key)
+	v, ok := store.Load(index, key)
 	if !ok {
 		//glog.Info(err)
 
-		seqIds, err := addToList(key, values, kvdb)
+		seqIds, err := addToList(index, key, values)
 		if err != nil {
 			msg := fmt.Sprintf("%s add to list not ok", key)
 			conn.WriteError(msg)
@@ -160,13 +155,13 @@ func LPush(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) 
 			RightBitmap: rightRb,
 			UpdatedAt:   0,
 		}
-		db.Store(key, &listItem)
+		store.Store(index, key, &listItem)
 		length := len(values)
 		conn.WriteInt64(int64(length))
 		return
 	}
 
-	seqIds, err := addToList(key, values, kvdb)
+	seqIds, err := addToList(index, key, values)
 
 	if err != nil {
 		msg := fmt.Sprintf("%s add to list not ok", key)
@@ -190,7 +185,7 @@ func LPush(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) 
 	conn.WriteInt64(int64(length))
 }
 
-func LPop(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
+func LPop(index int, conn redcon.Conn, cmd redcon.Command) {
 	if len(cmd.Args) < 2 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
@@ -198,7 +193,7 @@ func LPop(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
 
 	key := string(cmd.Args[1])
 
-	v, ok := db.Load(key)
+	v, ok := store.Load(index, key)
 	if !ok {
 		//glog.Info(err)
 		conn.WriteNull()
@@ -237,7 +232,7 @@ func LPop(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
 
 	if len(itemKey) > 0 {
 
-		value, err := getValue(itemKey, kvdb)
+		value, err := getValue(index, string(itemKey))
 		if err != nil {
 			conn.WriteError(err.Error())
 			return
@@ -250,7 +245,7 @@ func LPop(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
 	}
 }
 
-func RPush(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
+func RPush(index int, conn redcon.Conn, cmd redcon.Command) {
 
 	if len(cmd.Args) < 2 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -267,11 +262,11 @@ func RPush(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) 
 		return
 	}
 
-	v, ok := db.Load(key)
+	v, ok := store.Load(index, key)
 	if !ok {
 		//glog.Info(err)
 
-		seqIds, err := addToList(key, values, kvdb)
+		seqIds, err := addToList(index, key, values)
 		if err != nil {
 			msg := fmt.Sprintf("%s add to list not ok", key)
 			conn.WriteError(msg)
@@ -290,13 +285,13 @@ func RPush(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) 
 			RightBitmap: rightRb,
 			UpdatedAt:   0,
 		}
-		db.Store(key, &listItem)
+		store.Store(index, key, &listItem)
 		length := len(values)
 		conn.WriteInt64(int64(length))
 		return
 	}
 
-	seqIds, err := addToList(key, values, kvdb)
+	seqIds, err := addToList(index, key, values)
 	if err != nil {
 		msg := fmt.Sprintf("%s add to list not ok", key)
 		conn.WriteError(msg)
@@ -318,7 +313,7 @@ func RPush(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) 
 	conn.WriteInt64(int64(length))
 }
 
-func RPop(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
+func RPop(index int, conn redcon.Conn, cmd redcon.Command) {
 
 	if len(cmd.Args) < 2 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -327,7 +322,7 @@ func RPop(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
 
 	key := string(cmd.Args[1])
 
-	v, ok := db.Load(key)
+	v, ok := store.Load(index, key)
 	if !ok {
 		//glog.Info(err)
 		conn.WriteNull()
@@ -365,7 +360,7 @@ func RPop(conn redcon.Conn, cmd redcon.Command, db *sync.Map, kvdb *pebble.DB) {
 
 	if len(itemKey) > 0 {
 
-		value, err := getValue(itemKey, kvdb)
+		value, err := getValue(index, string(itemKey))
 		if err != nil {
 			conn.WriteError(err.Error())
 			return
