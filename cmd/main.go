@@ -7,21 +7,20 @@ import (
 	"os/signal"
 	"runtime"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
 	//"github.com/cockroachdb/pebble"
 	//"github.com/RoaringBitmap/roaring/roaring64"
-	"github.com/cockroachdb/pebble"
+	//"github.com/cockroachdb/pebble"
 	//"github.com/cockroachdb/pebble/vfs"
 	"github.com/golang/glog"
 	//"github.com/golang/protobuf/proto"
 	//"github.com/golang/snappy"
-	"github.com/templexxx/tsc"
+	//"github.com/templexxx/tsc"
 	"github.com/tidwall/redcon"
 
-	"hedis/internal/base"
+	//"hedis/internal/base"
 	"hedis/internal/bitmap"
 	"hedis/internal/funcs"
 	"hedis/internal/kv"
@@ -36,93 +35,24 @@ const DBSIZE = 16
 
 func main() {
 
-	// := make([]sync.Map, 256)
-	// map[string]map[string]int{}
-	// {"x": {"a": 1, "b": 2}}
-	// x.a 1
-	// x.b 2
-	//
-	//
+	store.Init()
 
-	/*
-
-		kv store normal key value paires.
-
-		maps store meta of special types:
-			list
-			dict
-			zset
-			set
-			bitmap
-	*/
-	//expireMaps := make([]sync.Map, 256)
-
-	kvdbCh := make(chan int, 10)
+	eventCh := make(chan int, 10)
 	go func() {
 		t1 := time.NewTicker(10 * time.Second)
+
+		t2 := time.NewTicker(60 * time.Second)
 		for {
 			select {
 			case <-t1.C:
-				fmt.Println("flush")
 				store.Flush()
-
-			/*
-				for i := range kvdbs {
-					kvdb := kvdbs[i]
-					syncdb(kvdb)
-				}
-			*/
-			/*
-				info.Range(func(key, value interface{}) bool {
-
-					dbInfo, ok := value.(*base.KeyNode)
-					if !ok {
-						return false
-					}
-					if dbInfo.SyncedAt >= dbInfo.UpdatedAt {
-						return true
-					}
-					index, ok := key.(int)
-					if !ok {
-						return false
-					}
-					kvdb := kvdbs[index]
-					info_key := "______"
-					if kvdb != nil {
-						if err := kvdb.Set([]byte(info_key), []byte(info_key), pebble.Sync); err != nil {
-							fmt.Println(err)
-							return false
-						}
-					}
-					dbInfo.Lock.Lock()
-					dbInfo.SyncedAt = dbInfo.UpdatedAt
-					dbInfo.Lock.Unlock()
-					info.Store(index, &dbInfo)
-					return true
-				})
-			*/
-			case <-kvdbCh:
+			case <-t2.C:
+				store.BitmapSync()
+			case <-eventCh:
 				fmt.Println("exit")
 				break
 			}
 
-		}
-	}()
-
-	bitmapCh := make(chan int, 10)
-	go func() {
-		t1 := time.NewTicker(60 * time.Second)
-		for {
-
-			select {
-			case <-t1.C:
-				//bitmap.Sync()
-				fmt.Println("bit map sync")
-			case <-bitmapCh:
-				fmt.Println("exit")
-				break
-
-			}
 		}
 	}()
 
@@ -133,28 +63,11 @@ func main() {
 	go func() {
 		<-ch
 
-		bitmapCh <- 1
-		kvdbCh <- 1
+		eventCh <- 1
 
 		store.Close()
+		store.BitmapSync()
 
-		/*
-			for _, v := range kvdbs {
-				v.LogData(nil, pebble.Sync)
-				v.Close()
-			}
-
-			for _, v := range listDBs {
-				v.LogData(nil, pebble.Sync)
-				v.Close()
-			}
-
-			for _, v := range bitdbs {
-				v.LogData(nil, pebble.Sync)
-				v.Close()
-			}
-
-		*/
 		os.Exit(1)
 	}()
 
@@ -215,18 +128,14 @@ func main() {
 				case "bitrange":
 					bitmap.Bitrange(index, conn, cmd)
 				case "set":
-					//touch(&info, int(index))
 					kv.Set(index, conn, cmd)
 				case "get":
 					kv.Get(index, conn, cmd)
 				case "incr":
-					//touch(&info, int(index))
 					kv.Incr(index, conn, cmd)
 				case "incrby":
-					//touch(&info, int(index))
 					kv.Incr(index, conn, cmd)
 				case "del":
-					//touch(&info, int(index))
 					kv.Del(index, conn, cmd)
 				case "publish":
 					//index := getDBIndex(conn)
@@ -295,45 +204,4 @@ func getDBIndex(conn redcon.Conn) int {
 
 func cleanup() {
 	fmt.Println("clean up")
-}
-
-func touch(info *sync.Map, index int) {
-	ts := uint64(tsc.UnixNano())
-	v, ok := info.Load(index)
-	if !ok {
-		db := base.KeyNode{Key: "", KeyType: "", SyncedAt: 0, UpdatedAt: ts}
-		info.Store(index, &db)
-	} else {
-		dbInfo, ok := v.(*base.KeyNode)
-		if !ok {
-			return
-		}
-		dbInfo.Lock.Lock()
-		dbInfo.UpdatedAt = ts
-		dbInfo.Lock.Unlock()
-		info.Store(index, &dbInfo)
-	}
-}
-
-func syncdb(kvdb *pebble.DB) {
-	kvdb.LogData(nil, pebble.Sync)
-
-	fmt.Println("log data")
-	/*
-		defer func() {
-			if err := recover(); err != nil {
-				//stack := StackTrace(false)
-				//sentry.CaptureMessage(stack)
-				glog.Info("异常处理, msg:%s ", err)
-				fmt.Println(err)
-			}
-		}()
-
-		ts := uint64(tsc.UnixNano())
-		touch_key := "______"
-		value := fmt.Sprintf("%d", ts)
-		if err := kvdb.Set([]byte(touch_key), []byte(value), pebble.Sync); err != nil {
-			fmt.Println(err)
-		}
-	*/
 }

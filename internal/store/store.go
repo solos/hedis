@@ -169,25 +169,22 @@ func Close() {
 	i := 0
 	for i < DBSIZE {
 		//Set(i, v, []byte(v), pebble.Sync)
+		syncDB(i)
 		db := kvdbs[i]
-		db.LogData(nil, pebble.Sync)
 		db.Close()
 		i += 1
 	}
 }
 
-func Flush() {
+func syncDB(index int) {
+	db := kvdbs[index]
+	db.LogData(nil, pebble.Sync)
+}
 
-	/*
-		for i := range kvdbs {
-			kvdb := kvdbs[i]
-			syncdb(kvdb)
-		}
-	*/
+func Flush() {
 	i := 0
 	for i < DBSIZE {
-		v := "_____________________________"
-		Set(i, v, []byte(v), pebble.Sync)
+		syncDB(i)
 		i += 1
 	}
 }
@@ -233,10 +230,18 @@ func Set(index int, key string, value []byte, option *pebble.WriteOptions) error
 	return nil
 }
 
-func bitmapSync() {
+func BitdbSet(index int, key string, value []byte, option *pebble.WriteOptions) error {
+	db := bitdbs[index]
+	if err := db.Set([]byte(key), value, option); err != nil {
+		glog.Info(err)
+		return err
+	}
+	return nil
+}
+
+func BitmapSync() {
 	for i := range maps {
 		bt := maps[i]
-		db := bitdbs[i]
 
 		if bt == nil {
 			continue
@@ -282,7 +287,7 @@ func bitmapSync() {
 					return false
 				}
 
-				if err := db.Set([]byte(keyName), s, pebble.Sync); err != nil {
+				if err := BitdbSet(i, keyName, s, pebble.Sync); err != nil {
 					glog.Info(err)
 					return false
 				}
@@ -296,6 +301,5 @@ func bitmapSync() {
 			return true
 
 		})
-
 	}
 }
