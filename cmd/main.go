@@ -21,6 +21,7 @@ import (
 	"github.com/tidwall/redcon"
 
 	//"hedis/internal/base"
+	"hedis/internal/auth"
 	"hedis/internal/bitmap"
 	"hedis/internal/funcs"
 	"hedis/internal/kv"
@@ -35,6 +36,9 @@ const DBSIZE = 16
 
 func main() {
 
+	//defaultPort := os.Getenv("HEDIS_PORT")
+
+	auth.Init()
 	store.Init()
 
 	eventCh := make(chan int, 10)
@@ -83,15 +87,31 @@ func main() {
 		err := redcon.ListenAndServe(addr,
 			func(conn redcon.Conn, cmd redcon.Command) {
 
-				index := getDBIndex(conn)
+				first := ""
+				if len(cmd.Args) > 0 {
+					first = strings.ToLower(string(cmd.Args[0]))
+				}
+
+				index, authed := getContext(conn)
 				if index > DBSIZE {
 					conn.WriteError("ERR db index > maxsize")
 					return
 				}
-				//db := maps[index]
-				//kvdb := kvdbs[index]
 
-				switch strings.ToLower(string(cmd.Args[0])) {
+				if !authed {
+
+					switch first {
+					case "auth", "select", "ping":
+					default:
+						fmt.Println(first)
+						fmt.Println("not authed")
+						conn.WriteError("ERR not authed")
+						return
+
+					}
+				}
+
+				switch first {
 				default:
 					conn.WriteError("ERR unknown command '" + string(cmd.Args[0]) + "'")
 				case "ping":
@@ -99,6 +119,8 @@ func main() {
 				case "quit":
 					conn.WriteString("OK")
 					conn.Close()
+				case "auth":
+					auth.Auth(conn, cmd)
 				case "select":
 					funcs.SelectDB(conn, cmd)
 				case "getbit":
@@ -188,18 +210,29 @@ func StackTrace(all bool) string {
 	return string(stack)
 }
 
-func getDBIndex(conn redcon.Conn) int {
+func getContext(conn redcon.Conn) (int, bool) {
+	authed := false
 	ctx := conn.Context()
 	ct, ok := ctx.(map[string]interface{})
 	if !ok {
 		index := 0
-		return index
+		return index, authed
 	}
 	index, ok := ct["db"].(uint32)
 	if !ok {
 		index = 0
 	}
-	return int(index)
+
+	if auth.NeedAuth {
+		_authed, ok := ct["authed"].(bool)
+		if ok {
+			authed = _authed
+		}
+	} else {
+		authed = true
+	}
+
+	return int(index), authed
 }
 
 func cleanup() {
