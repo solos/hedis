@@ -68,28 +68,6 @@ func getStringValues(args [][]byte) ([]string, error) {
 	return values, nil
 }
 
-func SelectDB(conn redcon.Conn, cmd redcon.Command) {
-	if len(cmd.Args) != 2 {
-		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
-		return
-	}
-
-	index := string(cmd.Args[1])
-	db, err := strconv.Atoi(index)
-	if err != nil {
-		conn.WriteError("ERR wrong arguments for '" + string(cmd.Args[0]) + "' command")
-		return
-	}
-
-	if db > 256 {
-		conn.WriteError("ERR wrong index of arguments for '" + string(cmd.Args[0]) + "' command")
-		return
-	}
-	v := map[string]interface{}{"db": uint32(db)}
-	conn.SetContext(v)
-	conn.WriteString("OK")
-}
-
 func Bitseq(index int, conn redcon.Conn, cmd redcon.Command) {
 	if len(cmd.Args) != 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")

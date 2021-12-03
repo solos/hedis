@@ -72,9 +72,17 @@ func SelectDB(conn redcon.Conn, cmd redcon.Command) {
 		conn.WriteError("ERR wrong index of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
 	}
-	v := map[string]interface{}{"db": uint32(db)}
-	conn.SetContext(v)
-	conn.WriteString("OK")
+	ctx := conn.Context()
+	ct, ok := ctx.(map[string]interface{})
+	if !ok {
+		v := map[string]interface{}{"db": uint32(db)}
+		conn.SetContext(v)
+		conn.WriteString("OK")
+	} else {
+		ct["db"] = uint32(db)
+		conn.SetContext(ct)
+		conn.WriteString("OK")
+	}
 }
 
 func Set(conn redcon.Conn, cmd redcon.Command, m *sync.Map, em *sync.Map) {
