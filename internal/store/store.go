@@ -218,6 +218,10 @@ func Get(index int, key string) ([]byte, error) {
 }
 
 func Delete(index int, key string, option *pebble.WriteOptions) error {
+	db := kvdbs[index]
+	if err := db.Delete([]byte(key), option); err != nil {
+		return err
+	}
 	return nil
 }
 
