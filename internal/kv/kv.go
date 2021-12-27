@@ -89,7 +89,6 @@ func Set(index int, conn redcon.Conn, cmd redcon.Command) {
 		}
 		ts := tsc.UnixNano()
 		expireTo := uint64(ts + expireTs*1000000000)
-		fmt.Println(expireTo)
 		obj.ExpireAt = expireTo
 		//em.Store(key, expireTo)
 	}
@@ -157,7 +156,6 @@ func Incr(index int, conn redcon.Conn, cmd redcon.Command) {
 		}
 
 		glog.Info(err)
-		fmt.Println(key)
 		conn.WriteError("get key error")
 		return
 	}
@@ -256,7 +254,6 @@ func IncrBy(index int, conn redcon.Conn, cmd redcon.Command) {
 			return
 		}
 		glog.Info(err)
-		fmt.Println(key)
 		conn.WriteError("get key error")
 		return
 	}
@@ -334,11 +331,8 @@ func Get(index int, conn redcon.Conn, cmd redcon.Command) {
 	obj := &pb.Value{}
 	proto.Unmarshal(value, obj)
 
-	fmt.Println("obj.ExpireAt")
-	fmt.Println(obj.ExpireAt)
 	if obj.ExpireAt > 0 {
 		ts := uint64(tsc.UnixNano())
-		fmt.Println(ts)
 		if ts > obj.ExpireAt {
 			err = store.Delete(index, key, nil)
 			if err != nil {
@@ -356,7 +350,6 @@ func Get(index int, conn redcon.Conn, cmd redcon.Command) {
 		return
 	}
 
-	fmt.Println(originalData)
 	conn.WriteBulk([]byte(originalData))
 }
 
