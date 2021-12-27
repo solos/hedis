@@ -31,7 +31,7 @@ func TestGetSeqFromRB(t *testing.T) {
 		[]int64{3, 1003},
 	}
 
-	for i, _ := range rbList {
+	for i := range rbList {
 		rb := rbList[i]
 		seqRb := seqRbList[i]
 		expected := expectedList[i]
@@ -75,7 +75,7 @@ func TestGetSeqBitmap(t *testing.T) {
 		roaring64.BitmapOf(5, 100, 101, 102, 103, 104, 105),
 	}
 
-	for i, _ := range seqsetList {
+	for i := range seqsetList {
 		seqset := seqsetList[i]
 		max := maxList[i]
 		expected := expectedList[i]
@@ -169,7 +169,7 @@ func TestSetBits(t *testing.T) {
 		[]int64{0, 2333, 333333},
 	}
 
-	for i, _ := range list {
+	for i := range list {
 		bits := list[i]
 		expect := expected[i]
 		//Setbits()
@@ -205,7 +205,7 @@ func TestBitindexof(t *testing.T) {
 		6,
 	}
 
-	for i, _ := range rbList {
+	for i := range rbList {
 		rb := rbList[i]
 		expected := expectedList[i]
 		number := numberList[i]
@@ -316,7 +316,7 @@ func TestBitand(t *testing.T) {
 		[]int64{3},
 	}
 
-	for i, _ := range rbList {
+	for i := range rbList {
 		rb := rbList[i]
 		andRb := andRbList[i]
 		expected := expectedList[i]
@@ -379,7 +379,7 @@ func TestBitor(t *testing.T) {
 		[]int64{7},
 	}
 
-	for i, _ := range rbList {
+	for i := range rbList {
 		rb := rbList[i]
 		orRb := orRbList[i]
 		expected := expectedList[i]
