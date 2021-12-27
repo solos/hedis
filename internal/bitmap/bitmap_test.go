@@ -95,12 +95,15 @@ func TestGetSeqBitmap(t *testing.T) {
 }
 
 func TestBitcount(t *testing.T) {
-	rbList := []*roaring64.Bitmap{
-		roaring64.BitmapOf(0, 1),
-		roaring64.BitmapOf(1, 2, 3, 4, 5, 100, 1000),
-		roaring64.BitmapOf(5, 100, 1000, 10000),
-		roaring64.BitmapOf(1000, 1002, 1003, 1004, 1005, 1006),
-		roaring64.BitmapOf(1, 1002, 1003, 1004, 1005, 1006),
+
+	index := 0
+	key := "__x"
+	rbList := [][]uint64{
+		[]uint64{0, 1},
+		[]uint64{1, 2, 3, 4, 5, 100, 1000},
+		[]uint64{5, 100, 1000, 10000},
+		[]uint64{1000, 1002, 1003, 1004, 1005, 1006},
+		[]uint64{1, 1002, 1003, 1004, 1005, 1006},
 	}
 
 	seqRbList := [][]int64{
@@ -127,17 +130,23 @@ func TestBitcount(t *testing.T) {
 		6,
 	}
 
-	for i, _ := range rbList {
+	for i := range rbList {
 		rb := rbList[i]
+		clear(index, key)
+		setbits(index, key, true, rb)
 		seqRb := seqRbList[i]
 		expected := expectedList[i]
 		hasRange := hasRanges[i]
 		start := seqRb[0]
 		end := seqRb[1]
-		actual := BitCount(rb, hasRange, start, end)
+		actual, err := bitcount(index, key, hasRange, start, end)
+		if err != nil {
+			t.Errorf("%v", err)
+			return
+		}
 		if actual != expected {
 			//if actual != expected {
-			t.Errorf("BitCount(%v, %t, %d, %d) = %d; expected %d", rb, hasRange, start, end, actual, expected)
+			t.Errorf("bitcount(%d, %s, %t, %d, %d) = %d; expected %d", index, key, hasRange, start, end, actual, expected)
 		}
 	}
 
@@ -210,12 +219,14 @@ func TestBitindexof(t *testing.T) {
 
 func TestBitindexesof(t *testing.T) {
 
-	rbList := []*roaring64.Bitmap{
-		roaring64.BitmapOf(0, 1),
-		roaring64.BitmapOf(1, 2, 3, 4, 5, 100, 1000),
-		roaring64.BitmapOf(5, 100, 1000, 10000),
-		roaring64.BitmapOf(1000, 1002, 1003, 1004, 1005, 1006),
-		roaring64.BitmapOf(1, 1002, 1003, 1004, 1005, 1006),
+	index := 0
+	key := "__test"
+	rbList := [][]uint64{
+		[]uint64{0, 1},
+		[]uint64{1, 2, 3, 4, 5, 100, 1000},
+		[]uint64{5, 100, 1000, 10000},
+		[]uint64{1000, 1002, 1003, 1004, 1005, 1006},
+		[]uint64{1, 1002, 1003, 1004, 1005, 1006},
 	}
 
 	numberList := [][]uint64{
@@ -234,11 +245,17 @@ func TestBitindexesof(t *testing.T) {
 		[]int64{3, 4, 5},
 	}
 
-	for i, _ := range rbList {
+	for i := range rbList {
 		rb := rbList[i]
+		clear(index, key)
+		setbits(index, key, true, rb)
 		expected := expectedList[i]
 		numbers := numberList[i]
-		actual := Bitindexesof(rb, numbers)
+		actual, err := bitindexesof(index, key, numbers)
+		if err != nil {
+			t.Errorf("%v", err)
+			return
+		}
 		if !reflect.DeepEqual(actual, expected) {
 			t.Errorf("Bitindexesof(%v, %v) = %v; expected %d", rb, numbers, actual, expected)
 		}
@@ -304,7 +321,7 @@ func TestBitand(t *testing.T) {
 		andRb := andRbList[i]
 		expected := expectedList[i]
 		number := numberList[i]
-		actual := Bitand(rb, andRb, number)
+		actual := bitAnd(rb, andRb, number)
 		if fmt.Sprint(actual) != fmt.Sprint(expected) {
 			t.Errorf("Bitand(%v, %v, %d) = %v; expected %v", rb, andRb, number, actual, expected)
 		}
@@ -367,7 +384,7 @@ func TestBitor(t *testing.T) {
 		orRb := orRbList[i]
 		expected := expectedList[i]
 		number := numberList[i]
-		actual := Bitor(rb, orRb, number)
+		actual := bitOr(rb, orRb, number)
 		if fmt.Sprint(actual) != fmt.Sprint(expected) {
 			t.Errorf("Bitor(%v, %v, %d) = %v; expected %v", rb, orRb, number, actual, expected)
 		}
@@ -429,15 +446,191 @@ func TestBitnot(t *testing.T) {
 		[]int64{3},
 	}
 
-	for i, _ := range rbList {
+	for i := range rbList {
 		rb := rbList[i]
 		notRb := notRbList[i]
 		expected := expectedList[i]
 		number := numberList[i]
-		actual := Bitnot(rb, notRb, number)
+		actual := bitNot(rb, notRb, number)
 		if fmt.Sprint(actual) != fmt.Sprint(expected) {
 			t.Errorf("Bitnot(%v, %v, %d) = %v; expected %v", rb, notRb, number, actual, expected)
 		}
 	}
 
+}
+
+func TestBitseq(t *testing.T) {
+
+	index := 1
+	key := "__x"
+	setbits(index, key, true, []uint64{1, 3, 5, 7, 9, 11, 13, 15, 17})
+	seqsetList := []*seqset.SeqSet{
+		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{3, 3}}},
+		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{1, 2}, seqset.Seq{3, 4}}},
+		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{1, 2}, seqset.Seq{5, 0}}},
+		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{5, 0}}},
+		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{7, 10}}},
+		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{5, 5}, seqset.Seq{100, 105}}},
+	}
+	//todo delkey
+
+	expectedList := [][]int64{
+		[]int64{3, 5},
+		[]int64{1, 1, 2, 3, 3, 5, 4, 7},
+		[]int64{1, 1, 2, 3, 5, 9, 6, 11, 7, 13, 8, 15, 9, 17},
+		[]int64{5, 9, 6, 11, 7, 13, 8, 15, 9, 17},
+		[]int64{7, 13, 8, 15, 9, 17},
+		[]int64{5, 9},
+	}
+
+	for i := range seqsetList {
+		sq := seqsetList[i]
+		expected := expectedList[i]
+		actual, err := bitseq(index, sq.String(), key)
+		t.Logf("bitseq")
+		if err != nil {
+			t.Errorf("%v", err)
+		}
+
+		if fmt.Sprint(actual) != fmt.Sprint(expected) {
+			t.Errorf("bitseq(%d, %s, %v) = %v; expected %v", index, key, sq.String(), actual, expected)
+		}
+	}
+
+}
+
+func TestGetBits(t *testing.T) {
+
+	index := 1
+	key := "__x"
+	setbits(index, key, true, []uint64{1, 3, 5, 7, 9, 11, 13, 15, 17})
+	seqsetList := []*seqset.SeqSet{
+		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{3, 3}}},
+		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{1, 2}, seqset.Seq{3, 4}}},
+		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{1, 2}, seqset.Seq{5, 0}}},
+		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{5, 0}}},
+		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{7, 10}}},
+		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{5, 5}, seqset.Seq{100, 105}}},
+	}
+	//todo delkey
+
+	expectedList := [][]int64{
+		[]int64{3, 5},
+		[]int64{1, 1, 2, 3, 3, 5, 4, 7},
+		[]int64{1, 1, 2, 3, 5, 9, 6, 11, 7, 13, 8, 15, 9, 17},
+		[]int64{5, 9, 6, 11, 7, 13, 8, 15, 9, 17},
+		[]int64{7, 13, 8, 15, 9, 17},
+		[]int64{5, 9},
+	}
+
+	for i := range seqsetList {
+		sq := seqsetList[i]
+		expected := expectedList[i]
+		actual, err := bitseq(index, sq.String(), key)
+		if err != nil {
+			t.Errorf("%v", err)
+		}
+
+		if fmt.Sprint(actual) != fmt.Sprint(expected) {
+			t.Errorf("bitseq(%d, %s, %v) = %v; expected %v", index, key, sq.String(), actual, expected)
+		}
+	}
+	clear(index, key)
+}
+
+func TestBitrange(t *testing.T) {
+
+	index := 0
+	key := "__x"
+	rbList := [][]uint64{
+		[]uint64{0, 1},
+		[]uint64{1, 2, 3, 4, 5, 100, 1000},
+		[]uint64{5, 100, 1000, 10000},
+		[]uint64{1000, 1002, 1003, 1004, 1005, 1006},
+		[]uint64{1, 1002, 1003, 1004, 1005, 1006},
+	}
+
+	seqRbList := [][]int64{
+		[]int64{1, 2},
+		[]int64{2, 3},
+		[]int64{2, 3},
+		[]int64{4, 5},
+		[]int64{3, 5},
+	}
+
+	expectedList := [][]int64{
+		[]int64{0, 1},
+		[]int64{2, 3},
+		[]int64{100, 1000},
+		[]int64{1004, 1005},
+		[]int64{1003, 1004, 1005},
+	}
+
+	for i := range rbList {
+		rb := rbList[i]
+		clear(index, key)
+		setbits(index, key, true, rb)
+		seqRb := seqRbList[i]
+		expected := expectedList[i]
+		start := seqRb[0]
+		end := seqRb[1]
+		actual, err := bitrange(index, key, start, end)
+		if err != nil {
+			t.Errorf("%v", err)
+			return
+		}
+		if fmt.Sprint(actual) != fmt.Sprint(expected) {
+			t.Errorf("bitrange(%d, %s, %d, %d) = %v; expected %v", index, key, start, end, actual, expected)
+		}
+	}
+
+}
+
+func TestBitofindexes(t *testing.T) {
+
+	index := 0
+	key := "__x"
+	rbList := [][]uint64{
+		[]uint64{0, 1},
+		[]uint64{1, 2, 3, 4, 5, 100, 1000},
+		[]uint64{5, 100, 1000, 10000},
+		[]uint64{1000, 1002, 1003, 1004, 1005, 1006},
+		[]uint64{1, 1002, 1003, 1004, 1005, 1006},
+	}
+
+	seqRbList := [][]uint64{
+		[]uint64{1, 2},
+		[]uint64{2, 3, 5},
+		[]uint64{2, 3, 4},
+		[]uint64{4, 5, 6},
+		[]uint64{3, 4, 5},
+	}
+
+	expectedList := [][]int64{
+		[]int64{1, -1},
+		[]int64{3, 4, 100},
+		[]int64{1000, 10000, -1},
+		[]int64{1005, 1006, -1},
+		[]int64{1004, 1005, 1006},
+	}
+
+	for i := range rbList {
+		rb := rbList[i]
+		clear(index, key)
+		setbits(index, key, true, rb)
+		indexes := seqRbList[i]
+		expected := expectedList[i]
+		actual, err := bitofindexes(index, key, indexes)
+		if err != nil {
+			t.Errorf("%v", err)
+			return
+		}
+		if fmt.Sprint(actual) != fmt.Sprint(expected) {
+			t.Errorf("bitofindexes(%d, %s, %v) = %v; expected %v", index, key, indexes, actual, expected)
+		}
+	}
+
+}
+
+func TestBitIndexOf(t *testing.T) {
 }
