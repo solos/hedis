@@ -18,3 +18,8 @@ message Value {
     bytes leftValue = 5;
     bytes rightValue = 6;
 }
+
+message RedisCommand {
+    int32 db = 1;
+    repeated string args = 2;
+}
