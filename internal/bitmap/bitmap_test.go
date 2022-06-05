@@ -471,6 +471,7 @@ func TestBitseq(t *testing.T) {
 		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{5, 0}}},
 		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{7, 10}}},
 		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{5, 5}, seqset.Seq{100, 105}}},
+		&seqset.SeqSet{Set: []seqset.Seq{seqset.Seq{4, 4}}},
 	}
 	//todo delkey
 
@@ -481,6 +482,7 @@ func TestBitseq(t *testing.T) {
 		[]int64{5, 9, 6, 11, 7, 13, 8, 15, 9, 17},
 		[]int64{7, 13, 8, 15, 9, 17},
 		[]int64{5, 9},
+		[]int64{4, 7},
 	}
 
 	for i := range seqsetList {

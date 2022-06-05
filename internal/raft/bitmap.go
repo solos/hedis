@@ -53,6 +53,7 @@ func raftWrite(nh *dragonboat.NodeHost, cmd RedisCommand) (RedisResponse, error)
 	data, err := proto.Marshal(pbcmd)
 	if err != nil {
 		fmt.Println(err)
+		return RedisResponse{}, err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -314,14 +315,15 @@ func bitofindexes(bm *sync.Map, args []string) ([]int64, error) {
 	key := string(args[1])
 	numbers := args[2:]
 
-	results := []int64{}
-
 	indexes, err := getIndexes(numbers)
 	if err != nil {
 		msg := fmt.Sprintf("key %s not ok", key)
 		err = errors.New(msg)
+		results := []int64{}
 		return results, err
 	}
+
+	results := make([]int64, len(indexes))
 
 	values := map[int64]int64{}
 
@@ -740,6 +742,20 @@ func bitcount(bm *sync.Map, args []string) (int64, error) {
 	start := int64(0)
 	end := int64(-1)
 
+	if len(args) == 4 {
+		startV := string(args[2])
+		endV := string(args[3])
+		sv, err := strconv.ParseInt(startV, 10, 64)
+		if err == nil {
+			start = sv
+		}
+		ev, err := strconv.ParseInt(endV, 10, 64)
+		if err == nil {
+			end = ev
+		}
+		hasRange = true
+	}
+
 	var err error
 	v, ok := bm.Load(key)
 	if !ok {
@@ -759,7 +775,7 @@ func bitcount(bm *sync.Map, args []string) (int64, error) {
 	if end < 0 {
 		if start == (length + end) {
 			bt.Lock.RUnlock()
-			return count, err
+			return start + 1, err
 		}
 	}
 

@@ -229,6 +229,27 @@ func Bitrange(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisComman
 		return
 	}
 
+	start := string(cmd.Args[2])
+	end := string(cmd.Args[3])
+
+	startInt, err := strconv.ParseInt(start, 10, 64)
+	if err != nil {
+		conn.WriteError("ERR wrong type of start index for '" + string(cmd.Args[0]) + "' command")
+		return
+	}
+
+	endInt, err := strconv.ParseInt(end, 10, 64)
+	if err != nil {
+		conn.WriteError("ERR wrong type of end index for '" + string(cmd.Args[0]) + "' command")
+		return
+	}
+
+	if endInt < startInt {
+		msg := fmt.Sprintf("ERR wrong range: end %d < start %d", endInt, startInt)
+		conn.WriteError(msg)
+		return
+	}
+
 	getArray(nh, conn, cmd)
 
 }

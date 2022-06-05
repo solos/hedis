@@ -3,6 +3,7 @@ package bitmap
 import (
 	"errors"
 	"fmt"
+	"github.com/lni/dragonboat/v3"
 	"strconv"
 	"strings"
 
@@ -14,12 +15,45 @@ import (
 	"github.com/tidwall/redcon"
 
 	"hedis/internal/base"
+	"hedis/internal/connection"
 	pb "hedis/internal/proto/types"
 	"hedis/internal/seqset"
 	"hedis/internal/store"
 )
 
 const bitmapType = "bitmap"
+
+func raftWrite(nh *dragonboat.NodeHost, pbcmd *pb.RedisCommand) {
+	data, err := proto.Marshal(pbcmd)
+	if err != nil {
+		fmt.Println(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	clusterId := uint64(128)
+	session := s.nh.GetNoOPSession(clusterId)
+
+	result, err := s.nh.SyncPropose(ctx, session, data)
+	cancel()
+
+	state := result.Value
+	if state == ResultCodeSuccess {
+		value := result.Data
+		//return Response(value, 0, nil)
+		//conn.WriteBulk(value)
+		//return
+		resp := redisResponse{
+			DB:       0,
+			Code:     0,
+			Type:     0,
+			Error:    nil,
+			Response: value,
+		}
+		return resp, nil
+	} else {
+		return redisResponse{}, err
+	}
+}
 
 func getIndexes(args [][]byte) ([]uint64, error) {
 	indexes := []uint64{}
@@ -67,7 +101,8 @@ func getStringValues(args [][]byte) ([]string, error) {
 	return values, nil
 }
 
-func Bitseq(index int, conn redcon.Conn, cmd redcon.Command) {
+func Bitseq(conn redcon.Conn, cmd redcon.Command) {
+	index, _ := connection.GetContext(conn)
 	if len(cmd.Args) != 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
@@ -140,7 +175,8 @@ func GetSeqBitmap(seqSet *seqset.SeqSet, max int64) (*roaring64.Bitmap, error) {
 	return rb, nil
 }
 
-func Setbits(index int, conn redcon.Conn, cmd redcon.Command) {
+func Setbits(conn redcon.Conn, cmd redcon.Command) {
+	index, _ := connection.GetContext(conn)
 	if len(cmd.Args) < 4 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
@@ -173,7 +209,8 @@ func Setbits(index int, conn redcon.Conn, cmd redcon.Command) {
 	conn.WriteInt64(int64(number))
 }
 
-func Getbits(index int, conn redcon.Conn, cmd redcon.Command) {
+func Getbits(conn redcon.Conn, cmd redcon.Command) {
+	index, _ := connection.GetContext(conn)
 
 	if len(cmd.Args) <= 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -208,7 +245,9 @@ func Getbits(index int, conn redcon.Conn, cmd redcon.Command) {
 
 }
 
-func Bitcount(index int, conn redcon.Conn, cmd redcon.Command) {
+func Bitcount(conn redcon.Conn, cmd redcon.Command) {
+
+	index, _ := connection.GetContext(conn)
 
 	if len(cmd.Args) < 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -243,7 +282,9 @@ func Bitcount(index int, conn redcon.Conn, cmd redcon.Command) {
 	conn.WriteInt64(count)
 }
 
-func Getbit(index int, conn redcon.Conn, cmd redcon.Command) {
+func Getbit(conn redcon.Conn, cmd redcon.Command) {
+
+	index, _ := connection.GetContext(conn)
 
 	if len(cmd.Args) != 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -291,29 +332,23 @@ func Getbit(index int, conn redcon.Conn, cmd redcon.Command) {
 	conn.WriteInt(exist)
 }
 
-func Setbit(index int, conn redcon.Conn, cmd redcon.Command) {
-	if len(cmd.Args) != 4 {
-		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
-		return
+func Setbit(nh *dragonboat.NodeHost, conn redcon.Conn, db int, pbcmd *pb.RedisCommand) (int64, error) {
+
+	args := pbcmd.Args
+	if len(args) != 4 {
+		err := errors.New("ERR wrong number of arguments for '" + string(args[0]) + "' command")
+		return number, err
 	}
 
-	key := string(cmd.Args[1])
-	bitIndex := string(cmd.Args[2])
-	number, err := strconv.ParseUint(bitIndex, 10, 64)
+	key := string(args[1])
+	bitIndex := string(args[2])
+	number, err := strconv.ParseInt(bitIndex, 10, 64)
 	if err != nil {
 		conn.WriteError("ERR wrong bit index")
 		return
 	}
 
-	state := string(cmd.Args[3])
-	status := false
-	if state == "1" {
-		status = true
-	} else {
-		status = false
-	}
-
-	err = setbit(index, key, number, status)
+	_, err = raftWrite(nh, pbcmd)
 	if err != nil {
 		conn.WriteError(err.Error())
 		return
@@ -322,7 +357,10 @@ func Setbit(index int, conn redcon.Conn, cmd redcon.Command) {
 	conn.WriteInt64(int64(number))
 }
 
-func Bitrange(index int, conn redcon.Conn, cmd redcon.Command) {
+func Bitrange(conn redcon.Conn, cmd redcon.Command) {
+
+	index, _ := connection.GetContext(conn)
+
 	if len(cmd.Args) != 4 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
@@ -368,7 +406,9 @@ func Bitrange(index int, conn redcon.Conn, cmd redcon.Command) {
 	}
 }
 
-func BitOfIndexes(index int, conn redcon.Conn, cmd redcon.Command) {
+func BitOfIndexes(conn redcon.Conn, cmd redcon.Command) {
+
+	index, _ := connection.GetContext(conn)
 
 	if len(cmd.Args) <= 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -412,7 +452,9 @@ func Bitindexof(rb *roaring64.Bitmap, number int64) int64 {
 	return -1
 }
 
-func BitIndexOf(index int, conn redcon.Conn, cmd redcon.Command) {
+func BitIndexOf(conn redcon.Conn, cmd redcon.Command) {
+
+	index, _ := connection.GetContext(conn)
 
 	if len(cmd.Args) < 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -437,7 +479,9 @@ func BitIndexOf(index int, conn redcon.Conn, cmd redcon.Command) {
 
 }
 
-func BitIndexesOf(index int, conn redcon.Conn, cmd redcon.Command) {
+func BitIndexesOf(conn redcon.Conn, cmd redcon.Command) {
+
+	index, _ := connection.GetContext(conn)
 
 	if len(cmd.Args) < 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -449,7 +493,7 @@ func BitIndexesOf(index int, conn redcon.Conn, cmd redcon.Command) {
 
 	numbers, err := getValues(args)
 	if err != nil {
-		msg := fmt.Sprintf("key %s not ok", key)
+		msg := fmt.Sprintf("get values error")
 		conn.WriteError(msg)
 		return
 	}
@@ -467,7 +511,9 @@ func BitIndexesOf(index int, conn redcon.Conn, cmd redcon.Command) {
 	}
 }
 
-func BitAnd(index int, conn redcon.Conn, cmd redcon.Command) {
+func BitAnd(conn redcon.Conn, cmd redcon.Command) {
+
+	index, _ := connection.GetContext(conn)
 
 	if len(cmd.Args) < 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -504,7 +550,9 @@ func BitAnd(index int, conn redcon.Conn, cmd redcon.Command) {
 	}
 }
 
-func BitOr(index int, conn redcon.Conn, cmd redcon.Command) {
+func BitOr(conn redcon.Conn, cmd redcon.Command) {
+
+	index, _ := connection.GetContext(conn)
 
 	if len(cmd.Args) < 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -543,7 +591,9 @@ func BitOr(index int, conn redcon.Conn, cmd redcon.Command) {
 	return
 }
 
-func BitNot(index int, conn redcon.Conn, cmd redcon.Command) {
+func BitNot(conn redcon.Conn, cmd redcon.Command) {
+
+	index, _ := connection.GetContext(conn)
 
 	if len(cmd.Args) < 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
@@ -619,7 +669,10 @@ func check(kvdb *pebble.DB, key string) (string, error) {
 	return msg, nil
 }
 
-func Del(index int, conn redcon.Conn, cmd redcon.Command) {
+func Del(conn redcon.Conn, cmd redcon.Command) {
+
+	index, _ := connection.GetContext(conn)
+	fmt.Println(index)
 
 	/*
 		if len(cmd.Args) != 2 {

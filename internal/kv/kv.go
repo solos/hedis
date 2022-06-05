@@ -14,6 +14,7 @@ import (
 	"github.com/tidwall/redcon"
 
 	"hedis/internal/base"
+	"hedis/internal/connection"
 	pb "hedis/internal/proto/types"
 	"hedis/internal/store"
 )
@@ -61,7 +62,9 @@ func getStringValues(args [][]byte) ([]string, error) {
 	return values, nil
 }
 
-func Set(index int, conn redcon.Conn, cmd redcon.Command) {
+func Set(conn redcon.Conn, cmd redcon.Command) {
+
+	index, _ := connection.GetContext(conn)
 	if len(cmd.Args) < 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
@@ -115,7 +118,10 @@ func Set(index int, conn redcon.Conn, cmd redcon.Command) {
 	conn.WriteString("OK")
 }
 
-func Incr(index int, conn redcon.Conn, cmd redcon.Command) {
+func Incr(conn redcon.Conn, cmd redcon.Command) {
+
+	index, _ := connection.GetContext(conn)
+
 	if len(cmd.Args) < 2 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
@@ -207,7 +213,9 @@ func Incr(index int, conn redcon.Conn, cmd redcon.Command) {
 	conn.WriteInt(int(x))
 }
 
-func IncrBy(index int, conn redcon.Conn, cmd redcon.Command) {
+func IncrBy(conn redcon.Conn, cmd redcon.Command) {
+
+	index, _ := connection.GetContext(conn)
 	if len(cmd.Args) < 3 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
@@ -305,7 +313,10 @@ func IncrBy(index int, conn redcon.Conn, cmd redcon.Command) {
 	conn.WriteInt(int(x))
 }
 
-func Get(index int, conn redcon.Conn, cmd redcon.Command) {
+func Get(conn redcon.Conn, cmd redcon.Command) {
+
+	index, _ := connection.GetContext(conn)
+
 	if len(cmd.Args) != 2 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return
@@ -353,7 +364,10 @@ func Get(index int, conn redcon.Conn, cmd redcon.Command) {
 	conn.WriteBulk([]byte(originalData))
 }
 
-func Del(index int, conn redcon.Conn, cmd redcon.Command) {
+func Del(conn redcon.Conn, cmd redcon.Command) {
+
+	index, _ := connection.GetContext(conn)
+
 	if len(cmd.Args) != 2 {
 		conn.WriteError("ERR wrong number of arguments for '" + string(cmd.Args[0]) + "' command")
 		return

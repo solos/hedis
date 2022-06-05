@@ -176,6 +176,10 @@ func Close() {
 	}
 }
 
+func Sync(index int) {
+	syncDB(index)
+}
+
 func syncDB(index int) {
 	db := kvdbs[index]
 	db.LogData(nil, pebble.Sync)

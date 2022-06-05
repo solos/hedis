@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/RoaringBitmap/roaring/roaring64"
 	"github.com/templexxx/tsc"
@@ -53,21 +54,21 @@ func bitseq(index int, seqsets string, key string) ([]int64, error) {
 	return results, nil
 }
 
-func setbit(index int, key string, number uint64, status bool) error {
-	v, ok := store.Load(index, key)
+func setbit(bm *sync.Map, key string, number uint64, status bool) error {
+	v, ok := bm.Load(key)
 	if !ok {
 		if status {
 			rb := roaring64.New()
 			rb.Add(number)
 			ts := uint64(tsc.UnixNano())
 			bt := base.KeyNode{Key: key, KeyType: bitmapType, ExpireAt: 0, Bitmap: rb, UpdatedAt: ts}
-			store.Store(index, key, &bt)
+			bm.Store(index, key, &bt)
 
 		} else {
 			rb := roaring64.New()
 			ts := uint64(tsc.UnixNano())
 			bt := base.KeyNode{Key: key, KeyType: bitmapType, ExpireAt: 0, Bitmap: rb, UpdatedAt: ts}
-			store.Store(index, key, &bt)
+			bm.Store(index, key, &bt)
 		}
 	} else {
 

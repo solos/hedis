@@ -503,8 +503,7 @@ func (d *DiskKV) Sync() error {
 	wb := db.db.NewBatch()
 
 	option := &pebble.WriteOptions{Sync: true}
-	//wb.Set([]byte("___"), []byte("___"), option)
-	wb.LogData(nil, option)
+	wb.LogData(nil, option) //sync
 	defer wb.Close()
 	return nil
 }

@@ -582,9 +582,9 @@ func (s *service) Send(conn redcon.Conn, args []string, opts *SendOptions) {
 	case "bitrange":
 		raft.Bitrange(s.nh, conn, db, cmd)
 	default:
+		msg := fmt.Sprintf("ERR invalid command %s", cmd.Args[0])
+		conn.WriteError(msg)
 	}
-
-	//return Response(nil, 0, errors.New("errors"))
 }
 
 func (s *service) Opened(addr string) (context interface{}, accept bool) {
@@ -699,6 +699,15 @@ type redisQuitClose struct{}
 func redisServiceExecArgs(s Service, client *redisClient, conn redcon.Conn,
 	args []string,
 ) {
+
+	/*
+		defer func() {
+			if err := recover(); err != nil {
+				// 打印异常，关闭资源，退出此函数
+				fmt.Println(err)
+			}
+		}()
+	*/
 
 	//recvs := make([]Receiver, len(args))
 	switch args[0] {
