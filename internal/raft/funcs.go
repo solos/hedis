@@ -1,10 +1,12 @@
 package raft
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/RoaringBitmap/roaring/roaring64"
 	"github.com/lni/dragonboat/v3"
@@ -65,6 +67,49 @@ func getArray(nh *dragonboat.NodeHost, conn redcon.Conn, cmd RedisCommand) {
 		conn.WriteInt64(item)
 	}
 	return
+}
+
+func Get(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	//data := network.Bytes()
+
+	//raft.raftRead()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+
+	clusterId := uint64(128)
+
+	result, err := nh.SyncRead(ctx, clusterId, cmd)
+	cancel()
+
+	if err != nil {
+		//return Response(nil, 0, err)
+		conn.WriteError(err.Error())
+		return
+	}
+
+	r, ok := result.(RedisResponse)
+	if !ok {
+		err := errors.New("invalid response")
+		conn.WriteError(err.Error())
+		return
+	}
+
+	if r.Response == nil {
+		conn.WriteError("not found")
+		return
+	}
+	//res := r.Response.(string)
+	conn.WriteAny(r.Response)
+}
+
+func Set(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+
+	_, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	conn.WriteString("OK")
 }
 
 func Getbit(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
@@ -309,6 +354,69 @@ func Setbits(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand
 	}
 
 	_, err = raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+
+	number := 1
+	conn.WriteInt64(int64(number))
+}
+
+func Incr(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+
+	args := cmd.Args
+	if len(args) < 2 {
+		err := errors.New("ERR wrong number of arguments for '" + string(args[0]) + "' command")
+		conn.WriteError(err.Error())
+		return
+	}
+
+	_, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+
+	number := 1
+	conn.WriteInt64(int64(number))
+}
+
+func Incrby(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+
+	args := cmd.Args
+	if len(args) < 3 {
+		err := errors.New("ERR wrong number of arguments for '" + string(args[0]) + "' command")
+		conn.WriteError(err.Error())
+		return
+	}
+
+	_amount := args[2]
+	amount, err := strconv.ParseUint(string(_amount), 10, 64)
+	if err != nil {
+		conn.WriteError("amount is not number")
+		return
+	}
+
+	_, err = raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+
+	conn.WriteInt64(int64(amount))
+}
+
+func Del(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+
+	args := cmd.Args
+	if len(args) < 2 {
+		err := errors.New("ERR wrong number of arguments for '" + string(args[0]) + "' command")
+		conn.WriteError(err.Error())
+		return
+	}
+
+	_, err := raftWrite(nh, cmd)
 	if err != nil {
 		conn.WriteError(err.Error())
 		return

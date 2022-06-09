@@ -27,7 +27,7 @@ import (
 	//"hedis/internal/funcs"
 	//"hedis/internal/kv"
 	"hedis/internal/service"
-	"hedis/internal/store"
+	//"hedis/internal/store"
 	//pb "hedis/internal/proto/types"
 	//"hedis/internal/kv"
 )
@@ -41,7 +41,7 @@ func main() {
 	//defaultPort := os.Getenv("HEDIS_PORT")
 
 	auth.Init()
-	store.Init()
+	//store.Init()
 
 	eventCh := make(chan int, 10)
 	writeCh := make(chan int, 10)
@@ -51,11 +51,11 @@ func main() {
 		t2 := time.NewTicker(600 * time.Second)
 		for {
 			select {
-			case index := <-writeCh:
+			case _ = <-writeCh:
 				//store.Flush()
-				store.Sync(index)
+				//store.Sync(index)
 			case <-t2.C:
-				store.BitmapSync()
+				//store.BitmapSync()
 			case <-eventCh:
 				fmt.Println("exit")
 				break
@@ -73,8 +73,8 @@ func main() {
 
 		eventCh <- 1
 
-		store.Close()
-		store.BitmapSync()
+		//store.Close()
+		//store.BitmapSync()
 
 		os.Exit(1)
 	}()

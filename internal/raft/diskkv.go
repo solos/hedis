@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,12 +25,13 @@ import (
 	//"github.com/hashicorp/go-hclog"
 	sm "github.com/lni/dragonboat/v3/statemachine"
 
+	"hedis/internal/base"
 	pb "hedis/internal/proto/types"
 )
 
 const (
 	appliedIndexKey    string = "disk_kv_applied_index"
-	testDBDirName      string = "example-data"
+	testDBDirName      string = "data"
 	currentDBFilename  string = "current"
 	updatingDBFilename string = "current.updating"
 )
@@ -112,6 +114,20 @@ func (r *pebbledb) lookup(query []byte) ([]byte, error) {
 	buf := make([]byte, len(val))
 	copy(buf, val)
 	return buf, nil
+}
+
+func (r *pebbledb) delete(key string, option *pebble.WriteOptions) error {
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return errors.New("db already closed")
+	}
+
+	if err := r.db.Delete([]byte(key), option); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (r *pebbledb) close() {
@@ -365,60 +381,27 @@ func (d *DiskKV) Lookup(key interface{}) (interface{}, error) {
 	if !ok {
 		return nil, errors.New("invalid command")
 	}
-	index := com.DB
+
+	dbindex := com.DB
 
 	args := com.Args
 	commandName := strings.ToLower(args[0])
 
 	switch commandName {
 	case "get":
-		key := args[1]
-
-		db := (*pebbledb)(atomic.LoadPointer(&d.db))
-		if db != nil {
-			v, err := db.lookup([]byte(key))
-			if err == nil && d.closed {
-				panic("lookup returned valid result when DiskKV is already closed")
-			}
-			if err == pebble.ErrNotFound {
-
-				resp := RedisResponse{
-					DB:       index,
-					Code:     0,
-					Type:     0,
-					Error:    nil,
-					Response: nil,
-				}
-				return resp, err
-			}
-			resp := RedisResponse{
-				DB:       index,
-				Code:     0,
-				Type:     0,
-				Error:    nil,
-				Response: v,
-			}
-			return resp, err
-		}
-
-		resp := RedisResponse{
-			DB:       index,
-			Code:     0,
-			Type:     0,
-			Error:    nil,
-			Response: nil,
-		}
-		return resp, errors.New("db closed")
-
+		resp, err := handleKVReadCommand(d, args)
+		resp.DB = dbindex
+		return resp, err
 	case "bitofindexes", "bitindexof", "bitindexesof", "bitand", "bitor", "bitnot",
 		"bitcount", "bitseq", "bitrange", "getbits", "getbit":
 		resp, err := handleBitReadCommand(d.bitdb, args)
+		resp.DB = dbindex
 		return resp, err
 	default:
 	}
 
 	resp := RedisResponse{
-		DB:       index,
+		DB:       dbindex,
 		Code:     0,
 		Type:     0,
 		Error:    nil,
@@ -452,15 +435,30 @@ func (d *DiskKV) Update(ents []sm.Entry) ([]sm.Entry, error) {
 
 		ok := false
 		command := strings.ToLower(dataKV.Args[0])
-		key := dataKV.Args[1]
-		switch command {
-		case "set":
-			value := dataKV.Args[2]
-			wb.Set([]byte(key), []byte(value), db.wo)
-			ok = true
+		//key := dataKV.Args[1]
+		result := sm.Result{Value: uint64(ResultCodeFailure)}
 
+		switch command {
+		case "set", "del", "expire":
+			_, err := handleKVWriteCommand(d.bitdb, db, dataKV.Args)
+			if err != nil {
+				fmt.Println(err)
+			} else {
+				ok = true
+			}
+
+		case "incr", "incrby":
+
+			resp, err := handleKVWriteCommand(d.bitdb, db, dataKV.Args)
+			if err != nil {
+			} else {
+				ok = true
+				_amount := resp.Response.(int64)
+				amount := strconv.FormatInt(_amount, 10)
+				result.Data = []byte(amount)
+				result.Value = uint64(ResultCodeSuccess)
+			}
 		case "setbit", "setbits":
-			//setbit(d.bitdb, args)
 			err := handleBitWriteCommand(d.bitdb, dataKV.Args)
 			if err != nil {
 				fmt.Println(err)
@@ -468,15 +466,14 @@ func (d *DiskKV) Update(ents []sm.Entry) ([]sm.Entry, error) {
 			} else {
 				ok = true
 			}
-
 		default:
 		}
 
 		if ok {
-			ents[idx].Result = sm.Result{Value: uint64(ResultCodeSuccess)}
-		} else {
-			ents[idx].Result = sm.Result{Value: uint64(ResultCodeFailure)}
+			result.Value = uint64(ResultCodeSuccess)
 		}
+
+		ents[idx].Result = result
 
 		//ents[idx].Result = sm.Result{Value: uint64(len(ents[idx].Cmd))}
 	}
@@ -498,9 +495,64 @@ func (d *DiskKV) Update(ents []sm.Entry) ([]sm.Entry, error) {
 // method in this example already does that every time when it is invoked, the
 // Sync method here is a NoOP.
 func (d *DiskKV) Sync() error {
+	fmt.Println("sync")
 
 	db := (*pebbledb)(atomic.LoadPointer(&d.db))
 	wb := db.db.NewBatch()
+
+	d.bitdb.Range(func(key, value interface{}) bool {
+
+		keyName, _ := key.(string)
+		v, ok := value.(*base.KeyNode)
+		if !ok {
+			return true
+		}
+
+		keyType := v.KeyType
+		switch keyType {
+		case "bitmap":
+
+			synced := v.SyncedAt
+			updated := v.UpdatedAt
+
+			if synced >= updated {
+				return true
+			}
+
+			buf := new(bytes.Buffer)
+			//v.Lock.RLock()
+			bit := v.Bitmap
+			bit.WriteTo(buf)
+			//v.Lock.RUnlock()
+
+			data := buf.Bytes()
+			obj := &pb.Value{
+				Key:      keyName,
+				Type:     pb.KeyType_Bitmap,
+				Value:    []byte(data),
+				ExpireAt: uint64(0),
+			}
+
+			s, err := proto.Marshal(obj)
+			if err != nil {
+				//glog.Info(err)
+				return false
+			}
+
+			//if err := wb.Set([]byte(dataKv.Key), []byte(dataKv.Val), db.wo)
+			if err := wb.Set([]byte(keyName), s, nil); err != nil {
+				//glog.Info(err)
+				return false
+			}
+
+			//v.Lock.Lock()
+			v.SyncedAt = updated
+			//v.Lock.Unlock()
+			return true
+		default:
+		}
+		return true
+	})
 
 	option := &pebble.WriteOptions{Sync: true}
 	wb.LogData(nil, option) //sync
@@ -525,6 +577,7 @@ func (d *DiskKV) PrepareSnapshot() (interface{}, error) {
 		panic("prepare snapshot called after abort")
 	}
 	db := (*pebbledb)(atomic.LoadPointer(&d.db))
+
 	return &diskKVCtx{
 		db:       db,
 		snapshot: db.db.NewSnapshot(),
@@ -596,6 +649,8 @@ func (d *DiskKV) SaveSnapshot(ctx interface{},
 // the existing DB to complete the recovery.
 func (d *DiskKV) RecoverFromSnapshot(r io.Reader,
 	done <-chan struct{}) error {
+
+	fmt.Println("recover from snapshot")
 	if d.closed {
 		panic("recover from snapshot called after Close()")
 	}
@@ -625,11 +680,12 @@ func (d *DiskKV) RecoverFromSnapshot(r io.Reader,
 		if _, err := io.ReadFull(r, data); err != nil {
 			return err
 		}
-		dataKv := &KVData{}
-		if err := json.Unmarshal(data, dataKv); err != nil {
+
+		dataKv := &pb.Value{}
+		if err := proto.Unmarshal(data, dataKv); err != nil {
 			panic(err)
 		}
-		wb.Set([]byte(dataKv.Key), []byte(dataKv.Val), db.wo)
+		wb.Set([]byte(dataKv.Key), []byte(dataKv.Value), db.wo)
 	}
 	if err := db.db.Apply(wb, db.syncwo); err != nil {
 		return err
@@ -675,6 +731,54 @@ func (d *DiskKV) Close() error {
 		}
 	}
 	return nil
+}
+
+//func handleBitReadCommand(bitmap *sync.Map, args []string) (RedisResponse, error) {
+func handleKVReadCommand(d *DiskKV, args []string) (RedisResponse, error) {
+
+	db := (*pebbledb)(atomic.LoadPointer(&d.db))
+	if db != nil {
+		resp, err := getkey(d.bitdb, db, args)
+		return resp, err
+	}
+
+	resp := RedisResponse{
+		DB:       0,
+		Code:     0,
+		Type:     0,
+		Error:    nil,
+		Response: nil,
+	}
+	return resp, errors.New("db closed")
+}
+
+func handleKVWriteCommand(bitdb *sync.Map, kvdb *pebbledb, args []string) (RedisResponse, error) {
+
+	//check not exist in bitdb
+	//.Load(key)
+	resp := RedisResponse{}
+
+	command := strings.ToLower(args[0])
+	switch command {
+	case "set":
+		err := setkey(bitdb, kvdb, args)
+		return resp, err
+	case "expire":
+	case "incr":
+		result, err := incr(bitdb, kvdb, args)
+		resp.Response = result
+		return resp, err
+	case "incrby":
+		result, err := incrby(bitdb, kvdb, args)
+		resp.Response = result
+		return resp, err
+	case "del":
+		err := delete(bitdb, kvdb, args)
+		//resp.Response = result
+		return resp, err
+	default:
+	}
+	return resp, nil
 }
 
 func handleBitReadCommand(bitmap *sync.Map, args []string) (RedisResponse, error) {

@@ -52,7 +52,6 @@ func raftWrite(nh *dragonboat.NodeHost, cmd RedisCommand) (RedisResponse, error)
 	}
 	data, err := proto.Marshal(pbcmd)
 	if err != nil {
-		fmt.Println(err)
 		return RedisResponse{}, err
 	}
 
@@ -90,7 +89,6 @@ func getbit(bitmap *sync.Map, args []string) (int, error) {
 	bitIndex := string(args[2])
 	number, err := strconv.ParseUint(bitIndex, 10, 64)
 	if err != nil {
-		//conn.WriteError("ERR wrong bit index")
 		err = errors.New("ERR wrong bit index")
 		return exist, err
 	}
@@ -201,14 +199,14 @@ func setbits(bm *sync.Map, key string, status bool, numbers []uint64) error {
 				return err
 			}
 
-			bt.Lock.Lock()
+			//bt.Lock.Lock()
 			rb := bt.Bitmap
 			for _, number := range numbers {
 				rb.Remove(number)
 			}
 			ts := uint64(tsc.UnixNano())
 			bt.UpdatedAt = ts
-			bt.Lock.Unlock()
+			//bt.Lock.Unlock()
 		}
 	} else {
 
@@ -228,13 +226,13 @@ func setbits(bm *sync.Map, key string, status bool, numbers []uint64) error {
 			}
 
 			rb := bt.Bitmap
-			bt.Lock.Lock()
+			//bt.Lock.Lock()
 			for _, number := range numbers {
 				rb.Add(number)
 			}
 			ts := uint64(tsc.UnixNano())
 			bt.UpdatedAt = ts
-			bt.Lock.Unlock()
+			//bt.Lock.Unlock()
 		}
 	}
 	return nil
@@ -296,7 +294,7 @@ func getbits(bm *sync.Map, args []string) ([]int64, error) {
 			return results, err
 		}
 
-		bt.Lock.RLock()
+		//bt.Lock.RLock()
 		rb := bt.Bitmap
 		for _, number := range numbers {
 			exist := int64(0)
@@ -305,7 +303,7 @@ func getbits(bm *sync.Map, args []string) ([]int64, error) {
 			}
 			results = append(results, exist)
 		}
-		bt.Lock.RUnlock()
+		//bt.Lock.RUnlock()
 	}
 	return results, nil
 }
@@ -341,7 +339,7 @@ func bitofindexes(bm *sync.Map, args []string) ([]int64, error) {
 			return results, err
 		}
 
-		bt.Lock.RLock()
+		//bt.Lock.RLock()
 		rb := bt.Bitmap
 		indexRB := roaring64.BitmapOf(indexes...)
 
@@ -355,7 +353,7 @@ func bitofindexes(bm *sync.Map, args []string) ([]int64, error) {
 			}
 			index += 1
 		}
-		bt.Lock.RUnlock()
+		//bt.Lock.RUnlock()
 	}
 
 	for k, v := range indexes {
@@ -393,10 +391,10 @@ func bitindexof(bm *sync.Map, args []string) (int64, error) {
 		return result, err
 	}
 
-	bt.Lock.RLock()
+	//bt.Lock.RLock()
 	rb := bt.Bitmap
 	bindex := _bitindexof(rb, number)
-	bt.Lock.RUnlock()
+	//bt.Lock.RUnlock()
 	return bindex, nil
 }
 
@@ -449,7 +447,7 @@ func bitindexesof(bm *sync.Map, args []string) ([]int64, error) {
 			return results, err
 		}
 
-		bt.Lock.RLock()
+		//bt.Lock.RLock()
 		rb := bt.Bitmap
 		indexNumber := int64(1) //begin from 1
 		i := rb.Iterator()
@@ -469,7 +467,7 @@ func bitindexesof(bm *sync.Map, args []string) ([]int64, error) {
 				results = append(results, -1)
 			}
 		}
-		bt.Lock.RUnlock()
+		//bt.Lock.RUnlock()
 	}
 	return results, nil
 }
@@ -513,13 +511,13 @@ func bitand(bm *sync.Map, args []string) ([]int64, error) {
 		return results, err
 	}
 
-	bt.Lock.RLock()
-	andBt.Lock.RLock()
+	//bt.Lock.RLock()
+	//andBt.Lock.RLock()
 	rb := bt.Bitmap
 	andRb := andBt.Bitmap
 	results = bitAnd(rb, andRb, count)
-	bt.Lock.RUnlock()
-	andBt.Lock.RUnlock()
+	//bt.Lock.RUnlock()
+	//andBt.Lock.RUnlock()
 
 	return results, nil
 }
@@ -568,13 +566,13 @@ func bitor(bm *sync.Map, args []string) ([]int64, error) {
 		return results, err
 	}
 
-	bt.Lock.RLock()
+	//bt.Lock.RLock()
 	rb := bt.Bitmap
-	orBt.Lock.RLock()
+	//orBt.Lock.RLock()
 	orRb := orBt.Bitmap
 	results = bitOr(rb, orRb, count)
-	bt.Lock.RUnlock()
-	orBt.Lock.RUnlock()
+	//bt.Lock.RUnlock()
+	//orBt.Lock.RUnlock()
 
 	return results, nil
 }
@@ -621,13 +619,13 @@ func bitnot(bm *sync.Map, args []string) ([]int64, error) {
 		return results, err
 	}
 
-	bt.Lock.RLock()
-	notBt.Lock.RLock()
+	//bt.Lock.RLock()
+	//notBt.Lock.RLock()
 	rb := bt.Bitmap
 	notRb := notBt.Bitmap
 	results = bitNot(rb, notRb, count)
-	bt.Lock.RUnlock()
-	notBt.Lock.RUnlock()
+	//bt.Lock.RUnlock()
+	//notBt.Lock.RUnlock()
 	return results, nil
 
 }
@@ -659,18 +657,18 @@ func bitseq(bm *sync.Map, args []string) ([]int64, error) {
 			return results, err
 		}
 
-		bt.Lock.RLock()
+		//bt.Lock.RLock()
 		rb := bt.Bitmap
 		length := int64(rb.GetCardinality())
-		bt.Lock.RUnlock()
+		//bt.Lock.RUnlock()
 
 		seqBitmap, err := GetSeqBitmap(sets, length)
 		if err != nil {
 			return results, nil
 		}
-		bt.Lock.RLock()
+		//bt.Lock.RLock()
 		results = GetSeqFromRB(rb, seqBitmap)
-		bt.Lock.RUnlock()
+		//bt.Lock.RUnlock()
 	}
 
 	return results, nil

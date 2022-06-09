@@ -462,10 +462,6 @@ func (s *service) Send(conn redcon.Conn, args []string, opts *SendOptions) {
 		return
 	}
 
-	//var network bytes.Buffer
-	//var enc = gob.NewEncoder(&network)
-	//var dec = gob.NewDecoder(&network)
-
 	db := int(0)
 	ctx := opts.Context
 	ct, ok := ctx.(map[string]interface{})
@@ -479,86 +475,52 @@ func (s *service) Send(conn redcon.Conn, args []string, opts *SendOptions) {
 	cmd := raft.RedisCommand{DB: db, Args: args}
 
 	/*
-		err := enc.Encode(cmd)
-		if err != nil {
-			fmt.Println(err)
+		pbcmd := &pb.RedisCommand{
+			Db:   int32(db),
+			Args: args,
 		}
 	*/
-
-	pbcmd := &pb.RedisCommand{
-		Db:   int32(db),
-		Args: args,
-	}
 
 	cmdName := strings.ToLower(args[0])
 
-	//isWrite := false
-	//
+	//add db prefix to key
+	if len(args) >= 2 {
+		newKey := raft.GenKey(args[1], db)
+		args[1] = newKey
+		switch cmdName {
+		case "bitand", "bitor", "bitnot":
+			if len(args) >= 3 {
+				newOpKey := raft.GenKey(args[2], db)
+				args[2] = newOpKey
+			}
+		default:
+		}
+	}
+
 	switch cmdName {
-
 	case "set":
-
-		result, err := s.update(pbcmd)
-		if err != nil {
-			conn.WriteError(err.Error())
-			return
-		}
-
-		resp, _ := result.Response.([]byte)
-		conn.WriteBulk(resp)
-		return
-	/*
-		state := result.Value
-		if state == ResultCodeSuccess {
-			value := result.Data
-			//return Response(value, 0, nil)
-			conn.WriteBulk(value)
-			return
-		}
-	*/
-	case "setbit":
+		raft.Set(s.nh, conn, db, cmd)
 		/*
-			_number := pbcmd.Args[2]
-			number, err := strconv.ParseInt(_number, 10, 64)
+			result, err := s.update(pbcmd)
 			if err != nil {
 				conn.WriteError(err.Error())
 				return
 			}
-			_, err = s.update(pbcmd)
-			if err != nil {
-				conn.WriteError(err.Error())
-				return
-			}
-			conn.WriteInt64(number)
+
+			resp, _ := result.Response.([]byte)
+			conn.WriteBulk(resp)
 			return
 		*/
+	case "setbit":
 		raft.Setbit(s.nh, conn, db, cmd)
 	case "setbits":
 		raft.Setbits(s.nh, conn, db, cmd)
+	case "incr":
+		raft.Incr(s.nh, conn, db, cmd)
+	case "incrby":
+		raft.Incrby(s.nh, conn, db, cmd)
 	case "get":
-		//data := network.Bytes()
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-
-		clusterId := uint64(128)
-
-		result, err := s.nh.SyncRead(ctx, clusterId, cmd)
-		cancel()
-
-		if err != nil {
-			//return Response(nil, 0, err)
-			conn.WriteError(err.Error())
-			return
-		}
-
-		r, ok := result.(raft.RedisResponse)
-		if !ok {
-			err := errors.New("invalid response")
-			conn.WriteError(err.Error())
-			return
-		}
-		//res := r.Response.(string)
-		conn.WriteAny(r.Response)
-		return
+		raft.Get(s.nh, conn, db, cmd)
 	case "getbit":
 		raft.Getbit(s.nh, conn, db, cmd)
 	case "getbits":
@@ -581,6 +543,8 @@ func (s *service) Send(conn redcon.Conn, args []string, opts *SendOptions) {
 		raft.Bitseq(s.nh, conn, db, cmd)
 	case "bitrange":
 		raft.Bitrange(s.nh, conn, db, cmd)
+	case "del":
+		raft.Del(s.nh, conn, db, cmd)
 	default:
 		msg := fmt.Sprintf("ERR invalid command %s", cmd.Args[0])
 		conn.WriteError(msg)
@@ -693,8 +657,6 @@ func selectDB(conn redcon.Conn, client *redisClient, args []string) {
 		return
 	}
 }
-
-type redisQuitClose struct{}
 
 func redisServiceExecArgs(s Service, client *redisClient, conn redcon.Conn,
 	args []string,
@@ -844,17 +806,16 @@ func tlsInit(conf Config) *tls.Config {
 	return nil
 }
 
-// splitServer split a sinle server socket/listener into multiple logical
-// listeners. For our use case, there is one transport listener and one client
-// listener sharing the same server socket.
+/*
 type splitServer struct {
-	ln       net.Listener
-	matchers []*matcher
+	ln net.Listener
+	//matchers []*matcher
 }
 
 func newSplitServer(ln net.Listener) *splitServer {
 	return &splitServer{ln: ln}
 }
+
 
 func (m *splitServer) serve() error {
 	for {
@@ -887,10 +848,12 @@ func (m *splitServer) split(sniff func(r io.Reader) (n int, ok bool),
 	return ln
 }
 
+
 type matcher struct {
 	sniff func(r io.Reader) (n int, matched bool)
 	ln    *listener
 }
+*/
 
 type conn struct {
 	net.Conn
@@ -943,6 +906,7 @@ func (c *conn) Read(p []byte) (n int, err error) {
 }
 
 // listener is a split network listener
+/*
 type listener struct {
 	addr net.Addr
 	next chan net.Conn
@@ -959,6 +923,7 @@ func (l *listener) Close() error {
 }
 
 func serverInit(conf Config, tlscfg *tls.Config) (*splitServer, net.Addr) {
+
 	var ln net.Listener
 	var err error
 	if tlscfg != nil {
@@ -978,6 +943,7 @@ func serverInit(conf Config, tlscfg *tls.Config) (*splitServer, net.Addr) {
 	}
 	return newSplitServer(ln), ln.Addr()
 }
+*/
 
 func Init(nodeID uint64, clusterID uint64, join bool, addresses []string, redisAddr string) {
 
@@ -1016,11 +982,9 @@ func Init(nodeID uint64, clusterID uint64, join bool, addresses []string, redisA
 	fmt.Println(nodeAddr)
 
 	datadir := filepath.Join(
-		"example-data",
-		"helloworld-data",
+		"meta",
+		"db",
 		fmt.Sprintf("node%d", nodeID))
-
-	fmt.Println(datadir)
 
 	nhc := config.NodeHostConfig{
 		WALDir:         datadir,

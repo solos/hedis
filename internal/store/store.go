@@ -1,5 +1,6 @@
 package store
 
+/*
 import (
 	"bytes"
 	"fmt"
@@ -311,3 +312,5 @@ func BitmapSync() {
 		})
 	}
 }
+
+*/
