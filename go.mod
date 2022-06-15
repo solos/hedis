@@ -4,7 +4,7 @@ go 1.17
 
 require (
 	github.com/RoaringBitmap/roaring v1.2.1
-	github.com/cockroachdb/pebble v0.0.0-20220613151633-4a952c0d3bdd
+    github.com/cockroachdb/pebble v0.0.0-20210331181633-27fc006b8bfb
 	github.com/deckarep/golang-set v1.8.0
 	github.com/golang/glog v1.0.0
 	github.com/golang/protobuf v1.5.2
