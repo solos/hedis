@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/md5"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -594,12 +593,15 @@ func (d *DiskKV) saveToWriter(db *pebbledb,
 	ss *pebble.Snapshot, w io.Writer) error {
 	iter := ss.NewIter(db.ro)
 	defer iter.Close()
-	values := make([]*KVData, 0)
+
+	values := make([]*pb.Value, 0)
 	for iter.First(); iteratorIsValid(iter); iter.Next() {
-		kv := &KVData{
-			Key: string(iter.Key()),
-			Val: string(iter.Value()),
+		kv := &pb.Value{}
+		if err := proto.Unmarshal(iter.Value(), kv); err != nil {
+			//panic(err)
+			continue
 		}
+		kv.Key = string(iter.Key())
 		values = append(values, kv)
 	}
 	count := uint64(len(values))
@@ -609,7 +611,7 @@ func (d *DiskKV) saveToWriter(db *pebbledb,
 		return err
 	}
 	for _, dataKv := range values {
-		data, err := json.Marshal(dataKv)
+		data, err := proto.Marshal(dataKv)
 		if err != nil {
 			panic(err)
 		}
