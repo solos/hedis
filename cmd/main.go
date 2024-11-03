@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"runtime"
@@ -20,6 +21,7 @@ import (
 	//"github.com/golang/snappy"
 	//"github.com/templexxx/tsc"
 	"github.com/tidwall/redcon"
+	"gopkg.in/natefinch/lumberjack.v2"
 
 	//"hedis/internal/base"
 	"hedis/internal/auth"
@@ -39,6 +41,17 @@ const DBSIZE = 16
 func main() {
 
 	//defaultPort := os.Getenv("HEDIS_PORT")
+
+	loggerR := &lumberjack.Logger{
+		Filename:   "logs/log.txt",
+		MaxSize:    10, // megabytes
+		MaxBackups: 3,
+		MaxAge:     30,   //days
+		Compress:   true, // disabled by default
+	}
+
+	logger := slog.New(slog.NewJSONHandler(loggerR, nil))
+	slog.SetDefault(logger)
 
 	auth.Init()
 	//store.Init()
