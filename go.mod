@@ -12,6 +12,7 @@ require (
 	github.com/lni/dragonboat/v3 v3.3.5
 	github.com/templexxx/tsc v1.2.2
 	github.com/tidwall/redcon v1.4.5
+	gopkg.in/natefinch/lumberjack.v2 v2.2.1
 )
 
 require (
