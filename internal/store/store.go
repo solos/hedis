@@ -12,7 +12,6 @@ import (
 	"github.com/golang/glog"
 	"github.com/golang/protobuf/proto"
 	"github.com/golang/snappy"
-	"github.com/templexxx/tsc"
 
 	"hedis/internal/base"
 	pb "hedis/internal/proto/types"
@@ -110,7 +109,7 @@ func loadStore(maps []*sync.Map, bitdbs []*pebble.DB) error {
 			}
 
 			expireAt := obj.ExpireAt
-			ts := uint64(tsc.UnixNano())
+			ts = uint64(time.Now().UnixNano())
 
 			_keyType := obj.Type
 			keyType := ""

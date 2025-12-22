@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cockroachdb/pebble"
 	"github.com/golang/glog"
 	"github.com/golang/protobuf/proto"
 	"github.com/golang/snappy"
-	"github.com/templexxx/tsc"
 	"github.com/tidwall/redcon"
 
 	"hedis/internal/base"
@@ -90,7 +90,7 @@ func Set(conn redcon.Conn, cmd redcon.Command) {
 			conn.WriteError("ERR wrong expire time  argument for '" + string(cmd.Args[0]) + "' command")
 			return
 		}
-		ts := tsc.UnixNano()
+		ts := time.Now().UnixNano()
 		expireTo := uint64(ts + expireTs*1000000000)
 		obj.ExpireAt = expireTo
 		//em.Store(key, expireTo)
@@ -170,7 +170,7 @@ func Incr(conn redcon.Conn, cmd redcon.Command) {
 	proto.Unmarshal(value, obj)
 
 	if obj.ExpireAt > 0 {
-		ts := uint64(tsc.UnixNano())
+		ts = uint64(time.Now().UnixNano())
 		if ts > obj.ExpireAt {
 			err = store.Delete(index, key, nil)
 			if err != nil {
@@ -270,7 +270,7 @@ func IncrBy(conn redcon.Conn, cmd redcon.Command) {
 	proto.Unmarshal(value, obj)
 
 	if obj.ExpireAt > 0 {
-		ts := uint64(tsc.UnixNano())
+		ts = uint64(time.Now().UnixNano())
 		if ts > obj.ExpireAt {
 			err = store.Delete(index, key, nil)
 			if err != nil {
@@ -343,7 +343,7 @@ func Get(conn redcon.Conn, cmd redcon.Command) {
 	proto.Unmarshal(value, obj)
 
 	if obj.ExpireAt > 0 {
-		ts := uint64(tsc.UnixNano())
+		ts = uint64(time.Now().UnixNano())
 		if ts > obj.ExpireAt {
 			err = store.Delete(index, key, nil)
 			if err != nil {

@@ -1,17 +1,19 @@
 package bitmap
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"github.com/lni/dragonboat/v3"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/lni/dragonboat/v3"
 
 	"github.com/RoaringBitmap/roaring/roaring64"
 	"github.com/cockroachdb/pebble"
 	"github.com/golang/glog"
 	"github.com/golang/protobuf/proto"
-	"github.com/templexxx/tsc"
 	"github.com/tidwall/redcon"
 
 	"hedis/internal/base"
@@ -652,7 +654,7 @@ func check(kvdb *pebble.DB, key string) (string, error) {
 	proto.Unmarshal(metaInfo, obj)
 
 	if obj.ExpireAt > 0 {
-		ts := uint64(tsc.UnixNano())
+		ts = uint64(time.Now().UnixNano())
 		if ts > obj.ExpireAt {
 			//err = kvdb.Delete([]byte(key), nil)
 			err = errors.New("key expired")
