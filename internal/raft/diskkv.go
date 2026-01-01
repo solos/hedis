@@ -277,16 +277,50 @@ func init() {
 	readHandlers["getbit"] = func(d *DiskKV, args []string) (RedisResponse, error) {
 		return handleBitReadCommand(d.bitdb, args)
 	}
-	// ... 在此处继续注册其他读指令 ...
+	readHandlers["getbits"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		return handleBitReadCommand(d.bitdb, args)
+	}
+	readHandlers["bitofindexes"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		return handleBitReadCommand(d.bitdb, args)
+	}
+	readHandlers["bitindexof"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		return handleBitReadCommand(d.bitdb, args)
+	}
+	readHandlers["bitindexesof"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		return handleBitReadCommand(d.bitdb, args)
+	}
+	readHandlers["bitand"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		return handleBitReadCommand(d.bitdb, args)
+	}
+	readHandlers["bitor"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		return handleBitReadCommand(d.bitdb, args)
+	}
+	readHandlers["bitnot"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		return handleBitReadCommand(d.bitdb, args)
+	}
+	readHandlers["bitcount"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		return handleBitReadCommand(d.bitdb, args)
+	}
+	readHandlers["bitseq"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		return handleBitReadCommand(d.bitdb, args)
+	}
+	readHandlers["bitrange"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		return handleBitReadCommand(d.bitdb, args)
+	}
 
 	// 注册写处理器
 	writeHandlers["set"] = handleKVWriteCommand
 	writeHandlers["del"] = handleKVWriteCommand
+	writeHandlers["incr"] = handleKVWriteCommand
+	writeHandlers["incrby"] = handleKVWriteCommand
 	writeHandlers["setbit"] = func(bitdb *sync.Map, db *pebbledb, args []string) (RedisResponse, error) {
 		err := handleBitWriteCommand(bitdb, args)
 		return RedisResponse{}, err
 	}
-	// ... 在此处继续注册其他写指令 ...
+	writeHandlers["setbits"] = func(bitdb *sync.Map, db *pebbledb, args []string) (RedisResponse, error) {
+		err := handleBitWriteCommand(bitdb, args)
+		return RedisResponse{}, err
+	}
 }
 
 func cleanupNodeDataDir(dir string) error {
@@ -720,6 +754,14 @@ func handleKVWriteCommand(bitdb *sync.Map, kvdb *pebbledb, args []string) (Redis
 		err = setkey(bitdb, kvdb, args)
 	} else if command == "del" {
 		err = delete(bitdb, kvdb, args)
+	} else if command == "incr" {
+		var val int64
+		val, err = incr(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "incrby" {
+		var val int64
+		val, err = incrby(bitdb, kvdb, args)
+		resp.Response = val
 	} else {
 		return resp, fmt.Errorf("ERR unknown write command %s", command)
 	}

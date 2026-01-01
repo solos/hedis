@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/lni/dragonboat/v3"
+	"github.com/lni/dragonboat/v3/config"
 	sm "github.com/lni/dragonboat/v3/statemachine"
 	"github.com/tidwall/redcon"
 
@@ -390,7 +391,62 @@ type CommandHandler func(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd 
 var commandRegistry = make(map[string]CommandHandler)
 
 func Init(nodeID uint64, clusterID uint64, join bool, addresses []string, redisAddr string) {
-	// TODO: 实现初始化逻辑，启动 NodeHost 和 Service
+	rc := config.Config{
+		NodeID:             nodeID,
+		ClusterID:          clusterID,
+		ElectionRTT:        10,
+		HeartbeatRTT:       1,
+		CheckQuorum:        true,
+		SnapshotEntries:    10,
+		CompactionOverhead: 5,
+	}
+
+	datadir := fmt.Sprintf("data/node%d", nodeID)
+	nhc := config.NodeHostConfig{
+		WALDir:         datadir,
+		NodeHostDir:    datadir,
+		RTTMillisecond: 200,
+		RaftAddress:    addresses[nodeID-1],
+	}
+
+	nh, err := dragonboat.NewNodeHost(nhc)
+	if err != nil {
+		panic(err)
+	}
+
+	initialNodes := make(map[uint64]string)
+	if !join {
+		for i, addr := range addresses {
+			initialNodes[uint64(i+1)] = addr
+		}
+	}
+
+	if err := nh.StartOnDiskCluster(initialNodes, join, raft.NewDiskKV, rc); err != nil {
+		panic(err)
+	}
+
+	s := newService(nh, "")
+
+	go func() {
+		fmt.Printf("Redis server starting on %s\n", redisAddr)
+		err := redcon.ListenAndServe(redisAddr,
+			func(conn redcon.Conn, cmd redcon.Command) {
+				args := make([]string, len(cmd.Args))
+				for i, arg := range cmd.Args {
+					args[i] = string(arg)
+				}
+				s.Send(conn, args, &SendOptions{})
+			},
+			func(conn redcon.Conn) bool {
+				return true
+			},
+			func(conn redcon.Conn, err error) {
+			},
+		)
+		if err != nil {
+			fmt.Printf("Redis server error: %v\n", err)
+		}
+	}()
 }
 
 func init() {
