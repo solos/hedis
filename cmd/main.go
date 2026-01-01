@@ -19,9 +19,8 @@ import (
 	//"github.com/golang/glog"
 	//"github.com/golang/protobuf/proto"
 	//"github.com/golang/snappy"
-	//"github.com/templexxx/tsc"
 	"github.com/tidwall/redcon"
-	"gopkg.in/natefinch/lumberjack.v2"
+	"github.com/natefinch/lumberjack"
 
 	//"hedis/internal/base"
 	"hedis/internal/auth"

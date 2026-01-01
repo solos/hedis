@@ -27,3 +27,8 @@ type KeyNode struct {
 	LeftBitmap  *roaring64.Bitmap
 	RightBitmap *roaring64.Bitmap
 }
+
+const (
+	ResultCodeSuccess uint64 = 0
+	ResultCodeFailure uint64 = 1
+)

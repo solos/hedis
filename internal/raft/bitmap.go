@@ -146,13 +146,13 @@ func setbit(bm *sync.Map, args []string) error {
 		if status {
 			rb := roaring64.New()
 			rb.Add(number)
-			ts = uint64(time.Now().UnixNano())
+			ts := uint64(time.Now().UnixNano())
 			bt := base.KeyNode{Key: key, KeyType: bitmapType, ExpireAt: 0, Bitmap: rb, UpdatedAt: ts}
 			bm.Store(key, &bt)
 
 		} else {
 			rb := roaring64.New()
-			ts = uint64(time.Now().UnixNano())
+			ts := uint64(time.Now().UnixNano())
 			bt := base.KeyNode{Key: key, KeyType: bitmapType, ExpireAt: 0, Bitmap: rb, UpdatedAt: ts}
 			bm.Store(key, &bt)
 		}
@@ -172,7 +172,7 @@ func setbit(bm *sync.Map, args []string) error {
 		} else {
 			rb.Remove(number)
 		}
-		ts = uint64(time.Now().UnixNano())
+		ts := uint64(time.Now().UnixNano())
 		bt.UpdatedAt = ts
 		//bt.Lock.Unlock()
 	}
@@ -186,7 +186,7 @@ func setbits(bm *sync.Map, key string, status bool, numbers []uint64) error {
 		v, ok := bm.Load(key)
 		if !ok {
 			rb := roaring64.New()
-			ts = uint64(time.Now().UnixNano())
+			ts := uint64(time.Now().UnixNano())
 			bt := base.KeyNode{Key: key, KeyType: bitmapType, ExpireAt: 0, Bitmap: rb, UpdatedAt: ts}
 			bm.Store(key, &bt)
 		} else {
@@ -203,7 +203,7 @@ func setbits(bm *sync.Map, key string, status bool, numbers []uint64) error {
 			for _, number := range numbers {
 				rb.Remove(number)
 			}
-			ts = uint64(time.Now().UnixNano())
+			ts := uint64(time.Now().UnixNano())
 			bt.UpdatedAt = ts
 			//bt.Lock.Unlock()
 		}
@@ -212,7 +212,7 @@ func setbits(bm *sync.Map, key string, status bool, numbers []uint64) error {
 		v, ok := bm.Load(key)
 		if !ok {
 			rb := roaring64.BitmapOf(numbers...)
-			ts = uint64(time.Now().UnixNano())
+			ts := uint64(time.Now().UnixNano())
 			bt := base.KeyNode{Key: key, KeyType: bitmapType, ExpireAt: 0, Bitmap: rb, UpdatedAt: ts}
 			bm.Store(key, &bt)
 		} else {
@@ -229,7 +229,7 @@ func setbits(bm *sync.Map, key string, status bool, numbers []uint64) error {
 			for _, number := range numbers {
 				rb.Add(number)
 			}
-			ts = uint64(time.Now().UnixNano())
+			ts := uint64(time.Now().UnixNano())
 			bt.UpdatedAt = ts
 			//bt.Lock.Unlock()
 		}
@@ -540,7 +540,7 @@ func bitor(bm *sync.Map, args []string) ([]int64, error) {
 	v, ok := bm.Load(key)
 	if !ok {
 		rb := roaring64.New()
-		ts = uint64(time.Now().UnixNano())
+		ts := uint64(time.Now().UnixNano())
 		v = &base.KeyNode{Key: key, KeyType: bitmapType, ExpireAt: 0, Bitmap: rb, UpdatedAt: ts}
 	}
 
@@ -554,7 +554,7 @@ func bitor(bm *sync.Map, args []string) ([]int64, error) {
 	orv, ok := bm.Load(orKey)
 	if !ok {
 		rb := roaring64.New()
-		ts = uint64(time.Now().UnixNano())
+		ts := uint64(time.Now().UnixNano())
 		orv = &base.KeyNode{Key: orKey, KeyType: bitmapType, ExpireAt: 0, Bitmap: rb, UpdatedAt: ts}
 	}
 
@@ -607,7 +607,7 @@ func bitnot(bm *sync.Map, args []string) ([]int64, error) {
 	notv, ok := bm.Load(notKey)
 	if !ok {
 		rb := roaring64.New()
-		ts = uint64(time.Now().UnixNano())
+		ts := uint64(time.Now().UnixNano())
 		notv = &base.KeyNode{Key: notKey, KeyType: bitmapType, ExpireAt: 0, Bitmap: rb, UpdatedAt: ts}
 	}
 
@@ -817,7 +817,7 @@ func clear(bm *sync.Map, index int, key string) error {
 		bt.Lock.Lock()
 		rb := bt.Bitmap
 		rb.Clear()
-		ts = uint64(time.Now().UnixNano())
+		ts := uint64(time.Now().UnixNano())
 		bt.UpdatedAt = ts
 		bt.Lock.Unlock()
 	}

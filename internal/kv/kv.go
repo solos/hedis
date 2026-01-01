@@ -170,7 +170,7 @@ func Incr(conn redcon.Conn, cmd redcon.Command) {
 	proto.Unmarshal(value, obj)
 
 	if obj.ExpireAt > 0 {
-		ts = uint64(time.Now().UnixNano())
+		ts := uint64(time.Now().UnixNano())
 		if ts > obj.ExpireAt {
 			err = store.Delete(index, key, nil)
 			if err != nil {
@@ -270,7 +270,7 @@ func IncrBy(conn redcon.Conn, cmd redcon.Command) {
 	proto.Unmarshal(value, obj)
 
 	if obj.ExpireAt > 0 {
-		ts = uint64(time.Now().UnixNano())
+		ts := uint64(time.Now().UnixNano())
 		if ts > obj.ExpireAt {
 			err = store.Delete(index, key, nil)
 			if err != nil {
@@ -343,7 +343,7 @@ func Get(conn redcon.Conn, cmd redcon.Command) {
 	proto.Unmarshal(value, obj)
 
 	if obj.ExpireAt > 0 {
-		ts = uint64(time.Now().UnixNano())
+		ts := uint64(time.Now().UnixNano())
 		if ts > obj.ExpireAt {
 			err = store.Delete(index, key, nil)
 			if err != nil {

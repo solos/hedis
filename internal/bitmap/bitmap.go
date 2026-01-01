@@ -25,25 +25,34 @@ import (
 
 const bitmapType = "bitmap"
 
-func raftWrite(nh *dragonboat.NodeHost, pbcmd *pb.RedisCommand) {
+type redisResponse struct {
+	DB       int
+	Code     int
+	Type     int
+	Error    error
+	Response interface{}
+}
+
+func raftWrite(nh *dragonboat.NodeHost, pbcmd *pb.RedisCommand) (redisResponse, error) {
 	data, err := proto.Marshal(pbcmd)
 	if err != nil {
-		fmt.Println(err)
+		return redisResponse{}, err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	clusterId := uint64(128)
-	session := s.nh.GetNoOPSession(clusterId)
+	session := nh.GetNoOPSession(clusterId)
 
-	result, err := s.nh.SyncPropose(ctx, session, data)
+	result, err := nh.SyncPropose(ctx, session, data)
 	cancel()
 
+	if err != nil {
+		return redisResponse{}, err
+	}
+
 	state := result.Value
-	if state == ResultCodeSuccess {
+	if state == base.ResultCodeSuccess {
 		value := result.Data
-		//return Response(value, 0, nil)
-		//conn.WriteBulk(value)
-		//return
 		resp := redisResponse{
 			DB:       0,
 			Code:     0,
@@ -53,7 +62,7 @@ func raftWrite(nh *dragonboat.NodeHost, pbcmd *pb.RedisCommand) {
 		}
 		return resp, nil
 	} else {
-		return redisResponse{}, err
+		return redisResponse{}, fmt.Errorf("raft propose failed with state %d", state)
 	}
 }
 
@@ -334,15 +343,14 @@ func Getbit(conn redcon.Conn, cmd redcon.Command) {
 	conn.WriteInt(exist)
 }
 
-func Setbit(nh *dragonboat.NodeHost, conn redcon.Conn, db int, pbcmd *pb.RedisCommand) (int64, error) {
+func Setbit(nh *dragonboat.NodeHost, conn redcon.Conn, db int, pbcmd *pb.RedisCommand) {
 
 	args := pbcmd.Args
 	if len(args) != 4 {
-		err := errors.New("ERR wrong number of arguments for '" + string(args[0]) + "' command")
-		return number, err
+		conn.WriteError("ERR wrong number of arguments for '" + string(args[0]) + "' command")
+		return
 	}
 
-	key := string(args[1])
 	bitIndex := string(args[2])
 	number, err := strconv.ParseInt(bitIndex, 10, 64)
 	if err != nil {
@@ -654,7 +662,7 @@ func check(kvdb *pebble.DB, key string) (string, error) {
 	proto.Unmarshal(metaInfo, obj)
 
 	if obj.ExpireAt > 0 {
-		ts = uint64(time.Now().UnixNano())
+		ts := uint64(time.Now().UnixNano())
 		if ts > obj.ExpireAt {
 			//err = kvdb.Delete([]byte(key), nil)
 			err = errors.New("key expired")
