@@ -1,21 +1,20 @@
 package store
 
-/*
 import (
-	"bytes"
-	"fmt"
-	"runtime"
-	"sync"
+"bytes"
+"fmt"
+"runtime"
+"sync"
+"time"
 
-	"github.com/RoaringBitmap/roaring/roaring64"
-	"github.com/cockroachdb/pebble"
-	"github.com/golang/glog"
-	"github.com/golang/protobuf/proto"
-	"github.com/golang/snappy"
-	"github.com/templexxx/tsc"
+"github.com/RoaringBitmap/roaring/roaring64"
+"github.com/cockroachdb/pebble"
+"github.com/golang/glog"
+"github.com/golang/protobuf/proto"
+"github.com/golang/snappy"
 
-	"hedis/internal/base"
-	pb "hedis/internal/proto/types"
+"hedis/internal/base"
+pb "hedis/internal/proto/types"
 )
 
 const DBSIZE = 16
@@ -33,12 +32,6 @@ func init() {
 	kvdbs = make([]*pebble.DB, DBSIZE)
 	bitdbs = make([]*pebble.DB, DBSIZE)
 	listdbs = make([]*pebble.DB, DBSIZE)
-	//listMaps := make([]sync.Map, 256)
-	//dictMaps := make([]sync.Map, 256)
-	//setMaps := make([]sync.Map, 256)
-	//zsetMaps := make([]sync.Map, 256)
-
-	//info map
 
 	dbOptions := &pebble.Options{
 		Cache:                    pebble.NewCache(int64(2048 * 1024 * 1024 / 2)),
@@ -46,7 +39,6 @@ func init() {
 		MemTableSize:             4 * 1024 * 1024 / 4,
 		MaxConcurrentCompactions: runtime.NumCPU(),
 		DisableWAL:               false,
-		// FS:                       vfs.NewMem(),
 	}
 	i := 0
 	for i < DBSIZE {
@@ -110,7 +102,7 @@ func loadStore(maps []*sync.Map, bitdbs []*pebble.DB) error {
 			}
 
 			expireAt := obj.ExpireAt
-			ts := uint64(tsc.UnixNano())
+			ts := uint64(time.Now().UnixNano())
 
 			_keyType := obj.Type
 			keyType := ""
@@ -169,7 +161,6 @@ func Close() {
 
 	i := 0
 	for i < DBSIZE {
-		//Set(i, v, []byte(v), pebble.Sync)
 		syncDB(i)
 		db := kvdbs[i]
 		db.Close()
@@ -210,7 +201,6 @@ func Get(index int, key string) ([]byte, error) {
 
 	value, closer, err := db.Get([]byte(key))
 	if err != nil {
-		//glog.Info(err)
 		return nil, err
 	}
 
@@ -256,23 +246,22 @@ func BitmapSync() {
 			continue
 		}
 
-		//db last updated
 		bt.Range(func(key, value interface{}) bool {
 
-			keyName, _ := key.(string)
-			v, ok := value.(*base.KeyNode)
-			if !ok {
-				return true
-			}
+keyName, _ := key.(string)
+v, ok := value.(*base.KeyNode)
+if !ok {
+return true
+}
 
-			keyType := v.KeyType
-			switch keyType {
-			case "bitmap":
+keyType := v.KeyType
+switch keyType {
+case "bitmap":
 
-				synced := v.SyncedAt
-				updated := v.UpdatedAt
+synced := v.SyncedAt
+updated := v.UpdatedAt
 
-				if synced >= updated {
+if synced >= updated {
 					return true
 				}
 
@@ -312,5 +301,3 @@ func BitmapSync() {
 		})
 	}
 }
-
-*/

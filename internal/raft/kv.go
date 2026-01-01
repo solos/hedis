@@ -5,10 +5,11 @@ import (
 	"fmt"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/cockroachdb/pebble"
 	"github.com/golang/protobuf/proto"
-	"github.com/templexxx/tsc"
+
 	//"github.com/hashicorp/go-hclog"
 
 	"hedis/internal/base"
@@ -54,7 +55,7 @@ func getkey(bitdb *sync.Map, kvdb *pebbledb, args []string) (RedisResponse, erro
 	proto.Unmarshal(v, obj)
 
 	if obj.ExpireAt > 0 {
-		ts := uint64(tsc.UnixNano())
+		ts := uint64(time.Now().UnixNano())
 		if ts > obj.ExpireAt {
 			err = kvdb.delete(key, nil)
 			if err != nil {
@@ -99,7 +100,7 @@ func setkey(bitdb *sync.Map, kvdb *pebbledb, args []string) error {
 			err = errors.New(msg)
 			return err
 		}
-		ts := tsc.UnixNano()
+		ts := time.Now().UnixNano()
 		expireTo := uint64(ts + expireTs*1000000000)
 		obj.ExpireAt = expireTo
 		//em.Store(key, expireTo)

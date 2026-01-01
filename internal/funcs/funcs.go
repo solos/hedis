@@ -4,8 +4,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
-	"github.com/templexxx/tsc"
 	"github.com/tidwall/redcon"
 )
 
@@ -181,7 +181,7 @@ func Set(conn redcon.Conn, cmd redcon.Command, m *sync.Map, em *sync.Map) {
 			conn.WriteError("ERR wrong expire time  argument for '" + string(cmd.Args[0]) + "' command")
 			return
 		}
-		ts := tsc.UnixNano()
+		ts := time.Now().UnixNano()
 		expireTo := ts + expireTs*1000000000
 		em.Store(key, expireTo)
 	}
@@ -198,7 +198,7 @@ func Get(conn redcon.Conn, cmd redcon.Command, m *sync.Map, em *sync.Map) {
 	key := string(cmd.Args[1])
 	expireTime, ok := em.Load(key)
 	if ok {
-		ts := tsc.UnixNano()
+		ts := time.Now().UnixNano()
 		expireTs, ok := expireTime.(int64)
 		if ok {
 			if ts > expireTs {
