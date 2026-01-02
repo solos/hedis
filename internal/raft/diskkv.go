@@ -956,129 +956,130 @@ func handleKVWriteCommand(bitdb *sync.Map, kvdb *pebbledb, args []string) (Redis
 	resp := RedisResponse{}
 	command := strings.ToLower(args[0])
 	var err error
-	if command == "set" {
+	switch command {
+	case "set":
 		err = setkey(bitdb, kvdb, args)
-	} else if command == "mset" {
+	case "mset":
 		err = mset(bitdb, kvdb, args)
-	} else if command == "lpush" {
+	case "lpush":
 		var val int64
 		val, err = lpush(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "lpop" {
+	case "lpop":
 		var val interface{}
 		val, err = lpop(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "rpush" {
+	case "rpush":
 		var val int64
 		val, err = rpush(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "rpop" {
+	case "rpop":
 		var val interface{}
 		val, err = rpop(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "sadd" {
+	case "sadd":
 		var val int64
 		val, err = sadd(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "srem" {
+	case "srem":
 		var val int64
 		val, err = srem(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "smove" {
+	case "smove":
 		var val int
 		val, err = smove(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "sdiffstore" {
+	case "sdiffstore":
 		var val int64
 		val, err = sdiffstore(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "sinterstore" {
+	case "sinterstore":
 		var val int64
 		val, err = sinterstore(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "sunionstore" {
+	case "sunionstore":
 		var val int64
 		val, err = sunionstore(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "hset" {
+	case "hset":
 		var val int64
 		val, err = hset(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "hdel" {
+	case "hdel":
 		var val int64
 		val, err = hdel(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "hincrby" {
+	case "hincrby":
 		var val int64
 		val, err = hincrby(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "hincrbyfloat" {
+	case "hincrbyfloat":
 		var val string
 		val, err = hincrbyfloat(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "hsetnx" {
+	case "hsetnx":
 		var val int64
 		val, err = hsetnx(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "zadd" {
+	case "zadd":
 		var val interface{}
 		val, err = zadd(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "zrem" {
+	case "zrem":
 		var val int64
 		val, err = zrem(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "zincrby" {
+	case "zincrby":
 		var val string
 		val, err = zincrby(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "zremrangebyrank" {
+	case "zremrangebyrank":
 		var val int64
 		val, err = zremrangebyrank(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "zremrangebyscore" {
+	case "zremrangebyscore":
 		var val int64
 		val, err = zremrangebyscore(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "zremrangebylex" {
+	case "zremrangebylex":
 		var val int64
 		val, err = zremrangebylex(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "zpopmin" {
+	case "zpopmin":
 		var val []string
 		val, err = zpopmin(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "zpopmax" {
+	case "zpopmax":
 		var val []string
 		val, err = zpopmax(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "xadd" {
+	case "xadd":
 		var val string
 		val, err = xadd(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "zunionstore" {
+	case "zunionstore":
 		var val int64
 		val, err = zunionstore(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "zinterstore" {
+	case "zinterstore":
 		var val int64
 		val, err = zinterstore(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "spop" {
+	case "spop":
 		var val interface{}
 		val, err = spop(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "del" {
+	case "del":
 		err = del(bitdb, kvdb, args)
-	} else if command == "incr" {
+	case "incr":
 		var val int64
 		val, err = incr(bitdb, kvdb, args)
 		resp.Response = val
-	} else if command == "incrby" {
+	case "incrby":
 		var val int64
 		val, err = incrby(bitdb, kvdb, args)
 		resp.Response = val
-	} else {
+	default:
 		return resp, fmt.Errorf("ERR unknown write command %s", command)
 	}
 	return resp, err
