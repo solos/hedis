@@ -459,6 +459,7 @@ func Init(nodeID uint64, clusterID uint64, join bool, addresses []string, redisA
 func init() {
 	// 注册 KV 指令
 	commandRegistry["set"] = raft.Set
+	commandRegistry["mset"] = raft.Mset
 	commandRegistry["get"] = raft.Get
 	commandRegistry["keys"] = raft.Keys
 	commandRegistry["ping"] = raft.Ping

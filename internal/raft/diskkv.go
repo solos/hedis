@@ -470,6 +470,7 @@ func init() {
 
 	// 注册写处理器
 	writeHandlers["set"] = handleKVWriteCommand
+	writeHandlers["mset"] = handleKVWriteCommand
 	writeHandlers["del"] = handleKVWriteCommand
 	writeHandlers["incr"] = handleKVWriteCommand
 	writeHandlers["incrby"] = handleKVWriteCommand
@@ -956,6 +957,8 @@ func handleKVWriteCommand(bitdb *sync.Map, kvdb *pebbledb, args []string) (Redis
 	var err error
 	if command == "set" {
 		err = setkey(bitdb, kvdb, args)
+	} else if command == "mset" {
+		err = mset(bitdb, kvdb, args)
 	} else if command == "lpush" {
 		var val int64
 		val, err = lpush(bitdb, kvdb, args)

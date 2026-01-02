@@ -128,6 +128,63 @@ func setkey(bitdb *sync.Map, kvdb *pebbledb, args []string) error {
 	return nil
 }
 
+func mset(bitdb *sync.Map, kvdb *pebbledb, args []string) error {
+	if len(args) < 3 || len(args)%2 != 1 {
+		return errors.New("ERR wrong number of arguments for 'mset' command")
+	}
+
+	batch := kvdb.db.NewBatch()
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	for i := 1; i < len(args); i += 2 {
+		key := args[i]
+		value := args[i+1]
+
+		// 1. 清理 bitdb (Bitmap)
+		bitdb.Delete(key)
+
+		keyBytes := []byte(key)
+		prefix := make([]byte, len(keyBytes)+1)
+		copy(prefix, keyBytes)
+		prefix[len(keyBytes)] = ':'
+
+		// 优化：仅在可能存在复合类型时执行清理
+		// 检查是否存在以 "key:" 开头的任何子键
+		hasSubKeys := false
+		iter.SeekGE(prefix)
+		if iter.Valid() && bytes.HasPrefix(iter.Key(), prefix) {
+			hasSubKeys = true
+		}
+
+		if hasSubKeys {
+			// 存在子键，执行针对性的范围删除
+			// 使用 4 个范围删除覆盖所有复合类型 (Hash, ZSet, Set, List)
+			// :h -> :i 覆盖 :h: 和 :hlen
+			// :z -> :{ 覆盖 :z:s:, :z:m:, :zlen
+			// :s -> :t 覆盖 :s: 和 :slen
+			// :l -> :m 覆盖 :l:, :lhead, :ltail, :llen
+			batch.DeleteRange(append(prefix, 'h'), append(prefix, 'i'), nil)
+			batch.DeleteRange(append(prefix, 'z'), append(prefix, '{'), nil)
+			batch.DeleteRange(append(prefix, 's'), append(prefix, 't'), nil)
+			batch.DeleteRange(append(prefix, 'l'), append(prefix, 'm'), nil)
+		}
+
+		// 2. 写入新的 String 值 (直接覆盖旧的 String/Bitmap 元数据)
+		obj := &pb.Value{Value: []byte(value), ExpireAt: uint64(0)}
+		s, err := proto.Marshal(obj)
+		if err != nil {
+			return err
+		}
+		batch.Set(keyBytes, s, nil)
+	}
+
+	if err := kvdb.db.Apply(batch, kvdb.wo); err != nil {
+		return err
+	}
+	return nil
+}
+
 func incr(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
 
 	result := int64(1)

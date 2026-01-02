@@ -136,6 +136,16 @@ func Set(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
 	conn.WriteString("OK")
 }
 
+func Mset(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+
+	_, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	conn.WriteString("OK")
+}
+
 func Lpush(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
 	result, err := raftWrite(nh, cmd)
 	if err != nil {
