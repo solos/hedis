@@ -520,6 +520,7 @@ func init() {
 	commandRegistry["bzpopmax"] = raft.Bzpopmax
 	commandRegistry["zscan"] = raft.Zscan
 	commandRegistry["zrem"] = raft.Zrem
+	commandRegistry["xadd"] = raft.Xadd
 	commandRegistry["lrange"] = raft.Lrange
 	commandRegistry["del"] = raft.Del
 	commandRegistry["incr"] = raft.Incr

@@ -500,6 +500,7 @@ func init() {
 	writeHandlers["zinterstore"] = handleKVWriteCommand
 	writeHandlers["zpopmin"] = handleKVWriteCommand
 	writeHandlers["zpopmax"] = handleKVWriteCommand
+	writeHandlers["xadd"] = handleKVWriteCommand
 	writeHandlers["setbit"] = func(bitdb *sync.Map, db *pebbledb, args []string) (RedisResponse, error) {
 		err := handleBitWriteCommand(bitdb, args)
 		return RedisResponse{}, err
@@ -1050,6 +1051,10 @@ func handleKVWriteCommand(bitdb *sync.Map, kvdb *pebbledb, args []string) (Redis
 	} else if command == "zpopmax" {
 		var val []string
 		val, err = zpopmax(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "xadd" {
+		var val string
+		val, err = xadd(bitdb, kvdb, args)
 		resp.Response = val
 	} else if command == "zunionstore" {
 		var val int64

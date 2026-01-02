@@ -3,6 +3,7 @@ package raft
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -2351,3 +2352,186 @@ func lrange(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]string, error) {
 
 	return result, nil
 }
+
+type StreamID struct {
+	Ms  uint64 `json:"ms"`
+	Seq uint64 `json:"seq"`
+}
+
+func (id StreamID) String() string {
+	return fmt.Sprintf("%d-%d", id.Ms, id.Seq)
+}
+
+func (id StreamID) GreaterThan(other StreamID) bool {
+	if id.Ms > other.Ms {
+		return true
+	}
+	if id.Ms == other.Ms && id.Seq > other.Seq {
+		return true
+	}
+	return false
+}
+
+type StreamMeta struct {
+	Length uint64   `json:"length"`
+	LastID StreamID `json:"last_id"`
+}
+
+func xadd(bitdb *sync.Map, kvdb *pebbledb, args []string) (string, error) {
+	if len(args) < 4 {
+		return "", errors.New("ERR wrong number of arguments for 'xadd' command")
+	}
+
+	key := args[1]
+	idx := 2
+
+	var maxLen int64 = -1
+	approximate := false
+	nomkstream := false
+
+	// 解析选项
+	for idx < len(args) {
+		arg := strings.ToUpper(args[idx])
+		if arg == "MAXLEN" {
+			idx++
+			if idx >= len(args) {
+				return "", errors.New("ERR syntax error")
+			}
+			if args[idx] == "~" || args[idx] == "=" {
+				if args[idx] == "~" {
+					approximate = true
+				}
+				idx++
+			}
+			var err error
+			maxLen, err = strconv.ParseInt(args[idx], 10, 64)
+			if err != nil {
+				return "", errors.New("ERR value is not an integer or out of range")
+			}
+			idx++
+		} else if arg == "NOMKSTREAM" {
+			nomkstream = true
+			idx++
+		} else {
+			break
+		}
+	}
+
+	if idx >= len(args) {
+		return "", errors.New("ERR syntax error")
+	}
+
+	idStr := args[idx]
+	idx++
+
+	fields := args[idx:]
+	if len(fields) == 0 || len(fields)%2 != 0 {
+		return "", errors.New("ERR wrong number of arguments for 'xadd' command")
+	}
+
+	// 读取元数据
+	metaKey := []byte(key + ":x:meta")
+	var meta StreamMeta
+	data, err := kvdb.lookup(metaKey)
+	if err != nil {
+		if nomkstream {
+			return "", nil // NOMKSTREAM specified and stream doesn't exist
+		}
+		meta = StreamMeta{Length: 0, LastID: StreamID{Ms: 0, Seq: 0}}
+	} else {
+		if err := json.Unmarshal(data, &meta); err != nil {
+			return "", err
+		}
+	}
+
+	// 生成 ID
+	var newID StreamID
+	if idStr == "*" {
+		now := uint64(time.Now().UnixNano() / 1000000)
+		if now > meta.LastID.Ms {
+			newID = StreamID{Ms: now, Seq: 0}
+		} else {
+			newID = StreamID{Ms: meta.LastID.Ms, Seq: meta.LastID.Seq + 1}
+		}
+	} else {
+		newID, err = parseStreamID(idStr)
+		if err != nil {
+			return "", err
+		}
+		if !newID.GreaterThan(meta.LastID) {
+			return "", errors.New("ERR The ID specified in XADD is equal or smaller than the target stream top item")
+		}
+	}
+
+	// 编码消息
+	msgMap := make(map[string]string)
+	for i := 0; i < len(fields); i += 2 {
+		msgMap[fields[i]] = fields[i+1]
+	}
+	msgData, _ := json.Marshal(msgMap)
+
+	batch := kvdb.db.NewBatch()
+
+	// 写入消息
+	entryKey := makeStreamEntryKey(key, newID)
+	batch.Set(entryKey, msgData, nil)
+
+	// 更新元数据
+	meta.Length++
+	meta.LastID = newID
+
+	// 处理 Trimming
+	if maxLen >= 0 && int64(meta.Length) > maxLen {
+		if !approximate || int64(meta.Length) > maxLen+100 { // 近似模式下超过一定阈值才清理
+			diff := int64(meta.Length) - maxLen
+			prefix := []byte(key + ":x:e:")
+			iter := kvdb.db.NewIter(kvdb.ro)
+			found := int64(0)
+			var lastKey []byte
+			for iter.SeekGE(prefix); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix) && found < diff; iter.Next() {
+				lastKey = append([]byte(nil), iter.Key()...)
+				found++
+			}
+			iter.Close()
+			if lastKey != nil {
+				batch.DeleteRange(prefix, append(lastKey, 0), nil)
+				meta.Length -= uint64(found)
+			}
+		}
+	}
+
+	metaData, _ := json.Marshal(meta)
+	batch.Set(metaKey, metaData, nil)
+
+	if err := kvdb.db.Apply(batch, kvdb.wo); err != nil {
+		return "", err
+	}
+
+	return newID.String(), nil
+}
+
+func parseStreamID(s string) (StreamID, error) {
+	parts := strings.Split(s, "-")
+	if len(parts) != 2 {
+		return StreamID{}, errors.New("ERR Invalid stream ID")
+	}
+	ms, err := strconv.ParseUint(parts[0], 10, 64)
+	if err != nil {
+		return StreamID{}, err
+	}
+	seq, err := strconv.ParseUint(parts[1], 10, 64)
+	if err != nil {
+		return StreamID{}, err
+	}
+	return StreamID{Ms: ms, Seq: seq}, nil
+}
+
+func makeStreamEntryKey(key string, id StreamID) []byte {
+	buf := make([]byte, len(key)+5+16)
+	copy(buf, key)
+	copy(buf[len(key):], ":x:e:")
+	binary.BigEndian.PutUint64(buf[len(key)+5:len(key)+5+8], id.Ms)
+	binary.BigEndian.PutUint64(buf[len(key)+5+8:], id.Seq)
+	return buf
+}
+

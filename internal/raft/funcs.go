@@ -1329,6 +1329,19 @@ func Zrem(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
 	}
 }
 
+func Xadd(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	if result.Response == nil {
+		conn.WriteNull()
+	} else {
+		conn.WriteBulk(result.Response.([]byte))
+	}
+}
+
 func Del(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
 
 	args := cmd.Args
