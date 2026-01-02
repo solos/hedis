@@ -102,6 +102,16 @@ func Get(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
 	conn.WriteAny(r.Response)
 }
 
+func Keys(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+
+	conn.WriteAny(result.Response)
+}
+
 func Set(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
 
 	_, err := raftWrite(nh, cmd)

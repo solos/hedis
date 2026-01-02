@@ -3,7 +3,9 @@ package raft
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -335,4 +337,49 @@ func delete(bitdb *sync.Map, kvdb *pebbledb, args []string) error {
 	}
 	//conn.WriteString("OK")
 	return nil
+}
+
+func keys(bitdb *sync.Map, kvdb *pebbledb, args []string) (RedisResponse, error) {
+	resp := RedisResponse{}
+	if len(args) != 2 {
+		msg := "ERR wrong number of arguments for '" + string(args[0]) + "' command"
+		err := errors.New(msg)
+		return resp, err
+	}
+
+	pattern := args[1]
+	prefix := ""
+	dashIndex := strings.Index(pattern, "-")
+	if dashIndex != -1 {
+		prefix = pattern[:dashIndex+1]
+	}
+
+	results := []string{}
+
+	// Iterate over kvdb
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	for iter.SeekGE([]byte(prefix)); iter.Valid() && strings.HasPrefix(string(iter.Key()), prefix); iter.Next() {
+		key := string(iter.Key())
+		matched, _ := filepath.Match(pattern, key)
+		if matched {
+			results = append(results, key[len(prefix):])
+		}
+	}
+
+	// Iterate over bitdb
+	bitdb.Range(func(k, v interface{}) bool {
+		key := k.(string)
+		if strings.HasPrefix(key, prefix) {
+			matched, _ := filepath.Match(pattern, key)
+			if matched {
+				results = append(results, key[len(prefix):])
+			}
+		}
+		return true
+	})
+
+	resp.Response = results
+	return resp, nil
 }

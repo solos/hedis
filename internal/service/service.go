@@ -453,6 +453,7 @@ func init() {
 	// 注册 KV 指令
 	commandRegistry["set"] = raft.Set
 	commandRegistry["get"] = raft.Get
+	commandRegistry["keys"] = raft.Keys
 	commandRegistry["del"] = raft.Del
 	commandRegistry["incr"] = raft.Incr
 	commandRegistry["incrby"] = raft.Incrby

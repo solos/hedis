@@ -274,6 +274,7 @@ var (
 func init() {
 	// 注册读处理器
 	readHandlers["get"] = handleKVReadCommand
+	readHandlers["keys"] = handleKeysCommand
 	readHandlers["getbit"] = func(d *DiskKV, args []string) (RedisResponse, error) {
 		return handleBitReadCommand(d.bitdb, args)
 	}
@@ -744,6 +745,11 @@ func (d *DiskKV) Lookup(query interface{}) (interface{}, error) {
 func handleKVReadCommand(d *DiskKV, args []string) (RedisResponse, error) {
 	db := (*pebbledb)(atomic.LoadPointer(&d.db))
 	return getkey(d.bitdb, db, args)
+}
+
+func handleKeysCommand(d *DiskKV, args []string) (RedisResponse, error) {
+	db := (*pebbledb)(atomic.LoadPointer(&d.db))
+	return keys(d.bitdb, db, args)
 }
 
 func handleKVWriteCommand(bitdb *sync.Map, kvdb *pebbledb, args []string) (RedisResponse, error) {
