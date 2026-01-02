@@ -275,6 +275,11 @@ func init() {
 	// 注册读处理器
 	readHandlers["get"] = handleKVReadCommand
 	readHandlers["keys"] = handleKeysCommand
+	readHandlers["lrange"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := lrange(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
 	readHandlers["getbit"] = func(d *DiskKV, args []string) (RedisResponse, error) {
 		return handleBitReadCommand(d.bitdb, args)
 	}
@@ -758,6 +763,22 @@ func handleKVWriteCommand(bitdb *sync.Map, kvdb *pebbledb, args []string) (Redis
 	var err error
 	if command == "set" {
 		err = setkey(bitdb, kvdb, args)
+	} else if command == "lpush" {
+		var val int64
+		val, err = lpush(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "lpop" {
+		var val interface{}
+		val, err = lpop(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "rpush" {
+		var val int64
+		val, err = rpush(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "rpop" {
+		var val interface{}
+		val, err = rpop(bitdb, kvdb, args)
+		resp.Response = val
 	} else if command == "del" {
 		err = delete(bitdb, kvdb, args)
 	} else if command == "incr" {

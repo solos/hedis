@@ -455,6 +455,11 @@ func init() {
 	commandRegistry["get"] = raft.Get
 	commandRegistry["keys"] = raft.Keys
 	commandRegistry["ping"] = raft.Ping
+	commandRegistry["lpush"] = raft.Lpush
+	commandRegistry["lpop"] = raft.Lpop
+	commandRegistry["rpush"] = raft.Rpush
+	commandRegistry["rpop"] = raft.Rpop
+	commandRegistry["lrange"] = raft.Lrange
 	commandRegistry["del"] = raft.Del
 	commandRegistry["incr"] = raft.Incr
 	commandRegistry["incrby"] = raft.Incrby

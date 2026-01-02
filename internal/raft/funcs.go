@@ -134,6 +134,64 @@ func Set(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
 	conn.WriteString("OK")
 }
 
+func Lpush(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	conn.WriteInt64(result.Response.(int64))
+}
+
+func Lpop(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	if result.Response == nil {
+		conn.WriteNull()
+		return
+	}
+	conn.WriteBulkString(result.Response.(string))
+}
+
+func Rpush(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	conn.WriteInt64(result.Response.(int64))
+}
+
+func Rpop(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	if result.Response == nil {
+		conn.WriteNull()
+		return
+	}
+	conn.WriteBulkString(result.Response.(string))
+}
+
+func Lrange(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+
+	items := result.Response.([]string)
+	conn.WriteArray(len(items))
+	for _, item := range items {
+		conn.WriteBulkString(item)
+	}
+}
+
 func Getbit(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
 
 	result, err := raftRead(nh, cmd)
