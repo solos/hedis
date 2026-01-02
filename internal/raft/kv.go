@@ -1,6 +1,7 @@
 package raft
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -471,6 +472,365 @@ func lpop(bitdb *sync.Map, kvdb *pebbledb, args []string) (interface{}, error) {
 	}
 
 	return string(val), nil
+}
+
+func sadd(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) < 3 {
+		return 0, errors.New("ERR wrong number of arguments for 'sadd' command")
+	}
+	key := args[1]
+	members := args[2:]
+
+	lenKey := []byte(key + ":slen")
+	var currentLen int64 = 0
+	if data, err := kvdb.lookup(lenKey); err == nil {
+		currentLen, _ = strconv.ParseInt(string(data), 10, 64)
+	}
+
+	batch := kvdb.db.NewBatch()
+	addedCount := int64(0)
+
+	for _, member := range members {
+		memberKey := []byte(fmt.Sprintf("%s:s:%s", key, member))
+		// Check if member already exists
+		if _, err := kvdb.lookup(memberKey); err == pebble.ErrNotFound {
+			batch.Set(memberKey, []byte{1}, nil)
+			addedCount++
+		}
+	}
+
+	if addedCount > 0 {
+		newLen := currentLen + addedCount
+		batch.Set(lenKey, []byte(strconv.FormatInt(newLen, 10)), nil)
+		if err := kvdb.db.Apply(batch, kvdb.wo); err != nil {
+			return 0, err
+		}
+	}
+
+	return addedCount, nil
+}
+
+func srem(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) < 3 {
+		return 0, errors.New("ERR wrong number of arguments for 'srem' command")
+	}
+	key := args[1]
+	members := args[2:]
+
+	lenKey := []byte(key + ":slen")
+	var currentLen int64 = 0
+	if data, err := kvdb.lookup(lenKey); err == nil {
+		currentLen, _ = strconv.ParseInt(string(data), 10, 64)
+	}
+
+	batch := kvdb.db.NewBatch()
+	removedCount := int64(0)
+
+	for _, member := range members {
+		memberKey := []byte(fmt.Sprintf("%s:s:%s", key, member))
+		if _, err := kvdb.lookup(memberKey); err == nil {
+			batch.Delete(memberKey, nil)
+			removedCount++
+		}
+	}
+
+	if removedCount > 0 {
+		newLen := currentLen - removedCount
+		if newLen <= 0 {
+			batch.Delete(lenKey, nil)
+		} else {
+			batch.Set(lenKey, []byte(strconv.FormatInt(newLen, 10)), nil)
+		}
+		if err := kvdb.db.Apply(batch, kvdb.wo); err != nil {
+			return 0, err
+		}
+	}
+
+	return removedCount, nil
+}
+
+func smembers(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]string, error) {
+	if len(args) != 2 {
+		return nil, errors.New("ERR wrong number of arguments for 'smembers' command")
+	}
+	key := args[1]
+	prefix := []byte(key + ":s:")
+	var members []string
+
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	for iter.SeekGE(prefix); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
+		member := string(iter.Key()[len(prefix):])
+		members = append(members, member)
+	}
+
+	return members, nil
+}
+
+func smove(bitdb *sync.Map, kvdb *pebbledb, args []string) (int, error) {
+	if len(args) != 4 {
+		return 0, errors.New("ERR wrong number of arguments for 'smove' command")
+	}
+	srcKey := args[1]
+	dstKey := args[2]
+	member := args[3]
+
+	srcMemberKey := []byte(fmt.Sprintf("%s:s:%s", srcKey, member))
+	if _, err := kvdb.lookup(srcMemberKey); err != nil {
+		return 0, nil // Member not in source
+	}
+
+	// Remove from source
+	_, err := srem(bitdb, kvdb, []string{"srem", srcKey, member})
+	if err != nil {
+		return 0, err
+	}
+
+	// Add to destination
+	_, err = sadd(bitdb, kvdb, []string{"sadd", dstKey, member})
+	if err != nil {
+		return 0, err
+	}
+
+	return 1, nil
+}
+
+func sdiff(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]string, error) {
+	if len(args) < 2 {
+		return nil, errors.New("ERR wrong number of arguments for 'sdiff' command")
+	}
+
+	res, err := smembers(bitdb, kvdb, []string{"smembers", args[1]})
+	if err != nil {
+		return nil, err
+	}
+
+	diffMap := make(map[string]struct{})
+	for _, m := range res {
+		diffMap[m] = struct{}{}
+	}
+
+	for i := 2; i < len(args); i++ {
+		other, err := smembers(bitdb, kvdb, []string{"smembers", args[i]})
+		if err != nil {
+			continue
+		}
+		for _, m := range other {
+			delete(diffMap, m)
+		}
+	}
+
+	var result []string
+	for m := range diffMap {
+		result = append(result, m)
+	}
+	return result, nil
+}
+
+func sinter(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]string, error) {
+	if len(args) < 2 {
+		return nil, errors.New("ERR wrong number of arguments for 'sinter' command")
+	}
+
+	res, err := smembers(bitdb, kvdb, []string{"smembers", args[1]})
+	if err != nil {
+		return nil, err
+	}
+
+	interMap := make(map[string]struct{})
+	for _, m := range res {
+		interMap[m] = struct{}{}
+	}
+
+	for i := 2; i < len(args); i++ {
+		other, err := smembers(bitdb, kvdb, []string{"smembers", args[i]})
+		if err != nil {
+			return []string{}, nil
+		}
+		newInterMap := make(map[string]struct{})
+		for _, m := range other {
+			if _, ok := interMap[m]; ok {
+				newInterMap[m] = struct{}{}
+			}
+		}
+		interMap = newInterMap
+		if len(interMap) == 0 {
+			break
+		}
+	}
+
+	var result []string
+	for m := range interMap {
+		result = append(result, m)
+	}
+	return result, nil
+}
+
+func sunion(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]string, error) {
+	if len(args) < 2 {
+		return nil, errors.New("ERR wrong number of arguments for 'sunion' command")
+	}
+
+	unionMap := make(map[string]struct{})
+	for i := 1; i < len(args); i++ {
+		members, err := smembers(bitdb, kvdb, []string{"smembers", args[i]})
+		if err != nil {
+			continue
+		}
+		for _, m := range members {
+			unionMap[m] = struct{}{}
+		}
+	}
+
+	var result []string
+	for m := range unionMap {
+		result = append(result, m)
+	}
+	return result, nil
+}
+
+func sdiffstore(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) < 3 {
+		return 0, errors.New("ERR wrong number of arguments for 'sdiffstore' command")
+	}
+	dstKey := args[1]
+	diffArgs := append([]string{"sdiff"}, args[2:]...)
+	res, err := sdiff(bitdb, kvdb, diffArgs)
+	if err != nil {
+		return 0, err
+	}
+
+	// Clear destination
+	delete(bitdb, kvdb, []string{"del", dstKey})
+
+	if len(res) > 0 {
+		saddArgs := append([]string{"sadd", dstKey}, res...)
+		return sadd(bitdb, kvdb, saddArgs)
+	}
+	return 0, nil
+}
+
+func sinterstore(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) < 3 {
+		return 0, errors.New("ERR wrong number of arguments for 'sinterstore' command")
+	}
+	dstKey := args[1]
+	interArgs := append([]string{"sinter"}, args[2:]...)
+	res, err := sinter(bitdb, kvdb, interArgs)
+	if err != nil {
+		return 0, err
+	}
+
+	delete(bitdb, kvdb, []string{"del", dstKey})
+
+	if len(res) > 0 {
+		saddArgs := append([]string{"sadd", dstKey}, res...)
+		return sadd(bitdb, kvdb, saddArgs)
+	}
+	return 0, nil
+}
+
+func sunionstore(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) < 3 {
+		return 0, errors.New("ERR wrong number of arguments for 'sunionstore' command")
+	}
+	dstKey := args[1]
+	unionArgs := append([]string{"sunion"}, args[2:]...)
+	res, err := sunion(bitdb, kvdb, unionArgs)
+	if err != nil {
+		return 0, err
+	}
+
+	delete(bitdb, kvdb, []string{"del", dstKey})
+
+	if len(res) > 0 {
+		saddArgs := append([]string{"sadd", dstKey}, res...)
+		return sadd(bitdb, kvdb, saddArgs)
+	}
+	return 0, nil
+}
+
+func spop(bitdb *sync.Map, kvdb *pebbledb, args []string) (interface{}, error) {
+	if len(args) != 2 {
+		return nil, errors.New("ERR wrong number of arguments for 'spop' command")
+	}
+	key := args[1]
+	members, err := smembers(bitdb, kvdb, []string{"smembers", key})
+	if err != nil || len(members) == 0 {
+		return nil, nil
+	}
+
+	// For simplicity, pop the first one. In a real system, we'd use a deterministic random.
+	member := members[0]
+	_, err = srem(bitdb, kvdb, []string{"srem", key, member})
+	if err != nil {
+		return nil, err
+	}
+	return member, nil
+}
+
+func srandmember(bitdb *sync.Map, kvdb *pebbledb, args []string) (interface{}, error) {
+	if len(args) < 2 || len(args) > 3 {
+		return nil, errors.New("ERR wrong number of arguments for 'srandmember' command")
+	}
+	key := args[1]
+	members, err := smembers(bitdb, kvdb, []string{"smembers", key})
+	if err != nil || len(members) == 0 {
+		return nil, nil
+	}
+
+	count := 1
+	if len(args) == 3 {
+		c, err := strconv.Atoi(args[2])
+		if err != nil {
+			return nil, errors.New("ERR value is not an integer or out of range")
+		}
+		count = c
+	}
+
+	if count == 1 {
+		return members[0], nil
+	}
+
+	if count > len(members) {
+		count = len(members)
+	}
+	if count < 0 {
+		// Redis behavior for negative count: allow duplicates, but we'll just return all for now
+		count = -count
+		if count > len(members) {
+			count = len(members)
+		}
+	}
+
+	return members[:count], nil
+}
+
+func scard(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) != 2 {
+		return 0, errors.New("ERR wrong number of arguments for 'scard' command")
+	}
+	key := args[1]
+	lenKey := []byte(key + ":slen")
+	if data, err := kvdb.lookup(lenKey); err == nil {
+		val, _ := strconv.ParseInt(string(data), 10, 64)
+		return val, nil
+	}
+	return 0, nil
+}
+
+func sismember(bitdb *sync.Map, kvdb *pebbledb, args []string) (int, error) {
+	if len(args) != 3 {
+		return 0, errors.New("ERR wrong number of arguments for 'sismember' command")
+	}
+	key := args[1]
+	member := args[2]
+	memberKey := []byte(fmt.Sprintf("%s:s:%s", key, member))
+	if _, err := kvdb.lookup(memberKey); err == nil {
+		return 1, nil
+	}
+	return 0, nil
 }
 
 func rpush(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {

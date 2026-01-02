@@ -280,6 +280,41 @@ func init() {
 		res, err := lrange(d.bitdb, db, args)
 		return RedisResponse{Response: res}, err
 	}
+	readHandlers["scard"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := scard(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["sismember"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := sismember(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["smembers"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := smembers(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["sdiff"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := sdiff(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["sinter"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := sinter(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["sunion"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := sunion(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["srandmember"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := srandmember(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
 	readHandlers["getbit"] = func(d *DiskKV, args []string) (RedisResponse, error) {
 		return handleBitReadCommand(d.bitdb, args)
 	}
@@ -463,9 +498,19 @@ func (d *DiskKV) Update(ents []sm.Entry) ([]sm.Entry, error) {
 			if err == nil {
 				result.Value = uint64(ResultCodeSuccess)
 				if resp.Response != nil {
-					// 处理需要返回数据的写指令（如 INCR）
-					if val, ok := resp.Response.([]byte); ok {
-						result.Data = val
+					switch v := resp.Response.(type) {
+					case []byte:
+						result.Data = v
+					case int64:
+						b := make([]byte, 8)
+						binary.BigEndian.PutUint64(b, uint64(v))
+						result.Data = b
+					case int:
+						b := make([]byte, 8)
+						binary.BigEndian.PutUint64(b, uint64(v))
+						result.Data = b
+					case string:
+						result.Data = []byte(v)
 					}
 				}
 			}
@@ -778,6 +823,34 @@ func handleKVWriteCommand(bitdb *sync.Map, kvdb *pebbledb, args []string) (Redis
 	} else if command == "rpop" {
 		var val interface{}
 		val, err = rpop(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "sadd" {
+		var val int64
+		val, err = sadd(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "srem" {
+		var val int64
+		val, err = srem(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "smove" {
+		var val int
+		val, err = smove(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "sdiffstore" {
+		var val int64
+		val, err = sdiffstore(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "sinterstore" {
+		var val int64
+		val, err = sinterstore(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "sunionstore" {
+		var val int64
+		val, err = sunionstore(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "spop" {
+		var val interface{}
+		val, err = spop(bitdb, kvdb, args)
 		resp.Response = val
 	} else if command == "del" {
 		err = delete(bitdb, kvdb, args)

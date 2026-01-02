@@ -14,6 +14,7 @@ import (
 
 	"github.com/lni/dragonboat/v3"
 	"github.com/lni/dragonboat/v3/config"
+	"github.com/lni/dragonboat/v3/logger"
 	sm "github.com/lni/dragonboat/v3/statemachine"
 	"github.com/tidwall/redcon"
 
@@ -391,21 +392,27 @@ type CommandHandler func(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd 
 var commandRegistry = make(map[string]CommandHandler)
 
 func Init(nodeID uint64, clusterID uint64, join bool, addresses []string, redisAddr string) {
+	// 设置 Dragonboat 日志级别为 WARNING，减少调试日志输出
+	logger.GetLogger("raft").SetLevel(logger.WARNING)
+	logger.GetLogger("rsm").SetLevel(logger.WARNING)
+	logger.GetLogger("transport").SetLevel(logger.WARNING)
+	logger.GetLogger("grpc").SetLevel(logger.WARNING)
+
 	rc := config.Config{
 		NodeID:             nodeID,
 		ClusterID:          clusterID,
 		ElectionRTT:        10,
 		HeartbeatRTT:       1,
 		CheckQuorum:        true,
-		SnapshotEntries:    10,
-		CompactionOverhead: 5,
+		SnapshotEntries:    10000, // 增加快照间隔，提高性能
+		CompactionOverhead: 500,   // 增加压缩阈值
 	}
 
 	datadir := fmt.Sprintf("data/node%d", nodeID)
 	nhc := config.NodeHostConfig{
 		WALDir:         datadir,
 		NodeHostDir:    datadir,
-		RTTMillisecond: 200,
+		RTTMillisecond: 50, // 降低 RTT 时间，提高响应速度
 		RaftAddress:    addresses[nodeID-1],
 	}
 
@@ -459,6 +466,20 @@ func init() {
 	commandRegistry["lpop"] = raft.Lpop
 	commandRegistry["rpush"] = raft.Rpush
 	commandRegistry["rpop"] = raft.Rpop
+	commandRegistry["sadd"] = raft.Sadd
+	commandRegistry["scard"] = raft.Scard
+	commandRegistry["sismember"] = raft.Sismember
+	commandRegistry["smembers"] = raft.Smembers
+	commandRegistry["srem"] = raft.Srem
+	commandRegistry["smove"] = raft.Smove
+	commandRegistry["sdiff"] = raft.Sdiff
+	commandRegistry["sdiffstore"] = raft.Sdiffstore
+	commandRegistry["sinter"] = raft.Sinter
+	commandRegistry["sinterstore"] = raft.Sinterstore
+	commandRegistry["sunion"] = raft.Sunion
+	commandRegistry["sunionstore"] = raft.Sunionstore
+	commandRegistry["spop"] = raft.Spop
+	commandRegistry["srandmember"] = raft.Srandmember
 	commandRegistry["lrange"] = raft.Lrange
 	commandRegistry["del"] = raft.Del
 	commandRegistry["incr"] = raft.Incr
