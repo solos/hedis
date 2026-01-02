@@ -1,21 +1,22 @@
 package raft
 
 import (
-	"math/rand"
 	"bytes"
-	"time"
-       "crypto/md5"
-	"runtime"
-	"io/ioutil"
+	"crypto/md5"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/ioutil"
+	"math/rand"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 	"unsafe"
 
 	"github.com/cockroachdb/pebble"
@@ -355,6 +356,66 @@ func init() {
 		res, err := hvals(d.bitdb, db, args)
 		return RedisResponse{Response: res}, err
 	}
+	readHandlers["zcard"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := zcard(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["zscore"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := zscore(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["zcount"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := zcount(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["zlexcount"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := zlexcount(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["zrange"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := zrange(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["zrevrange"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := zrevrange(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["zrangebyscore"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := zrangebyscore(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["zrevrangebyscore"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := zrevrangebyscore(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["zrangebylex"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := zrangebylex(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["zrank"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := zrank(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["zrevrank"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := zrevrank(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["zscan"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := zscan(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
 	readHandlers["hmget"] = func(d *DiskKV, args []string) (RedisResponse, error) {
 		db := (*pebbledb)(atomic.LoadPointer(&d.db))
 		if len(args) < 3 {
@@ -412,6 +473,32 @@ func init() {
 	writeHandlers["del"] = handleKVWriteCommand
 	writeHandlers["incr"] = handleKVWriteCommand
 	writeHandlers["incrby"] = handleKVWriteCommand
+	writeHandlers["lpush"] = handleKVWriteCommand
+	writeHandlers["lpop"] = handleKVWriteCommand
+	writeHandlers["rpush"] = handleKVWriteCommand
+	writeHandlers["rpop"] = handleKVWriteCommand
+	writeHandlers["sadd"] = handleKVWriteCommand
+	writeHandlers["srem"] = handleKVWriteCommand
+	writeHandlers["smove"] = handleKVWriteCommand
+	writeHandlers["sdiffstore"] = handleKVWriteCommand
+	writeHandlers["sinterstore"] = handleKVWriteCommand
+	writeHandlers["sunionstore"] = handleKVWriteCommand
+	writeHandlers["spop"] = handleKVWriteCommand
+	writeHandlers["hset"] = handleKVWriteCommand
+	writeHandlers["hdel"] = handleKVWriteCommand
+	writeHandlers["hincrby"] = handleKVWriteCommand
+	writeHandlers["hincrbyfloat"] = handleKVWriteCommand
+	writeHandlers["hsetnx"] = handleKVWriteCommand
+	writeHandlers["zadd"] = handleKVWriteCommand
+	writeHandlers["zrem"] = handleKVWriteCommand
+	writeHandlers["zincrby"] = handleKVWriteCommand
+	writeHandlers["zremrangebyrank"] = handleKVWriteCommand
+	writeHandlers["zremrangebyscore"] = handleKVWriteCommand
+	writeHandlers["zremrangebylex"] = handleKVWriteCommand
+	writeHandlers["zunionstore"] = handleKVWriteCommand
+	writeHandlers["zinterstore"] = handleKVWriteCommand
+	writeHandlers["zpopmin"] = handleKVWriteCommand
+	writeHandlers["zpopmax"] = handleKVWriteCommand
 	writeHandlers["setbit"] = func(bitdb *sync.Map, db *pebbledb, args []string) (RedisResponse, error) {
 		err := handleBitWriteCommand(bitdb, args)
 		return RedisResponse{}, err
@@ -569,6 +656,9 @@ func (d *DiskKV) Update(ents []sm.Entry) ([]sm.Entry, error) {
 						result.Data = b
 					case string:
 						result.Data = []byte(v)
+					case []string:
+						b, _ := json.Marshal(v)
+						result.Data = b
 					}
 				}
 			}
@@ -925,6 +1015,46 @@ func handleKVWriteCommand(bitdb *sync.Map, kvdb *pebbledb, args []string) (Redis
 	} else if command == "hsetnx" {
 		var val int64
 		val, err = hsetnx(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "zadd" {
+		var val interface{}
+		val, err = zadd(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "zrem" {
+		var val int64
+		val, err = zrem(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "zincrby" {
+		var val string
+		val, err = zincrby(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "zremrangebyrank" {
+		var val int64
+		val, err = zremrangebyrank(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "zremrangebyscore" {
+		var val int64
+		val, err = zremrangebyscore(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "zremrangebylex" {
+		var val int64
+		val, err = zremrangebylex(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "zpopmin" {
+		var val []string
+		val, err = zpopmin(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "zpopmax" {
+		var val []string
+		val, err = zpopmax(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "zunionstore" {
+		var val int64
+		val, err = zunionstore(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "zinterstore" {
+		var val int64
+		val, err = zinterstore(bitdb, kvdb, args)
 		resp.Response = val
 	} else if command == "spop" {
 		var val interface{}

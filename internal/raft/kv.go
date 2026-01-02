@@ -2,8 +2,10 @@ package raft
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -1017,6 +1019,1044 @@ func hvals(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]string, error) {
 		results = append(results, value)
 	}
 	return results, nil
+}
+
+func encodeScore(f float64) []byte {
+	u := math.Float64bits(f)
+	if f >= 0 {
+		u ^= 0x8000000000000000
+	} else {
+		u = ^u
+	}
+	b := make([]byte, 8)
+	binary.BigEndian.PutUint64(b, u)
+	return b
+}
+
+func decodeScore(b []byte) float64 {
+	if len(b) < 8 {
+		return 0
+	}
+	u := binary.BigEndian.Uint64(b)
+	if u&0x8000000000000000 != 0 {
+		u ^= 0x8000000000000000
+	} else {
+		u = ^u
+	}
+	return math.Float64frombits(u)
+}
+
+func parseScoreBound(s string) (float64, bool, error) {
+	exclusive := false
+	if len(s) > 0 && s[0] == '(' {
+		exclusive = true
+		s = s[1:]
+	}
+	if strings.ToLower(s) == "+inf" {
+		return math.MaxFloat64, exclusive, nil
+	}
+	if strings.ToLower(s) == "-inf" {
+		return -math.MaxFloat64, exclusive, nil
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	return f, exclusive, err
+}
+
+func getRangeStartStop(start, stop, length int64) (int64, int64) {
+	if start < 0 {
+		start = length + start
+	}
+	if stop < 0 {
+		stop = length + stop
+	}
+	if start < 0 {
+		start = 0
+	}
+	if stop < 0 {
+		stop = -1
+	}
+	if start >= length {
+		start = length
+	}
+	if stop >= length {
+		stop = length - 1
+	}
+	return start, stop
+}
+
+func makeZSetScoreKey(key string, score float64, member string) []byte {
+	prefix := []byte(key + ":z:s:")
+	encodedScore := encodeScore(score)
+	res := make([]byte, len(prefix)+len(encodedScore)+1+len(member))
+	copy(res, prefix)
+	copy(res[len(prefix):], encodedScore)
+	res[len(prefix)+len(encodedScore)] = ':'
+	copy(res[len(prefix)+len(encodedScore)+1:], []byte(member))
+	return res
+}
+
+func zadd(bitdb *sync.Map, kvdb *pebbledb, args []string) (interface{}, error) {
+	if len(args) < 4 {
+		return nil, errors.New("ERR wrong number of arguments for 'zadd' command")
+	}
+	key := args[1]
+
+	var nx, xx, ch, incr bool
+	idx := 2
+	for idx < len(args) {
+		arg := strings.ToUpper(args[idx])
+		if arg == "NX" {
+			nx = true
+			idx++
+		} else if arg == "XX" {
+			xx = true
+			idx++
+		} else if arg == "CH" {
+			ch = true
+			idx++
+		} else if arg == "INCR" {
+			incr = true
+			idx++
+		} else {
+			break
+		}
+	}
+
+	if nx && xx {
+		return nil, errors.New("ERR XX and NX options at the same time are not compatible")
+	}
+
+	pairs := args[idx:]
+	if len(pairs) == 0 || len(pairs)%2 != 0 {
+		return nil, errors.New("ERR wrong number of arguments for 'zadd' command")
+	}
+
+	if incr && len(pairs) > 2 {
+		return nil, errors.New("ERR INCR option supports a single score-member pair")
+	}
+
+	batch := kvdb.db.NewBatch()
+	addedCount := int64(0)
+	changedCount := int64(0)
+
+	zlenKey := []byte(key + ":zlen")
+	var currentZLen int64 = 0
+	if data, err := kvdb.lookup(zlenKey); err == nil {
+		currentZLen, _ = strconv.ParseInt(string(data), 10, 64)
+	}
+
+	var lastIncrScore float64
+
+	for i := 0; i < len(pairs); i += 2 {
+		scoreStr := pairs[i]
+		member := pairs[i+1]
+		score, err := strconv.ParseFloat(scoreStr, 64)
+		if err != nil {
+			return nil, errors.New("ERR value is not a valid float")
+		}
+
+		memberKey := []byte(fmt.Sprintf("%s:z:m:%s", key, member))
+		oldScoreData, err := kvdb.lookup(memberKey)
+		exists := err == nil
+
+		if nx && exists {
+			continue
+		}
+		if xx && !exists {
+			continue
+		}
+
+		var oldScore float64
+		if exists {
+			oldScore = decodeScore(oldScoreData)
+		}
+
+		newScore := score
+		if incr && exists {
+			newScore = oldScore + score
+		}
+		lastIncrScore = newScore
+
+		if exists && oldScore == newScore {
+			continue
+		}
+
+		// Update indexes
+		if exists {
+			// Delete old score index
+			oldScoreKey := makeZSetScoreKey(key, oldScore, member)
+			batch.Delete(oldScoreKey, nil)
+		} else {
+			addedCount++
+		}
+
+		// Add new score index
+		newScoreKey := makeZSetScoreKey(key, newScore, member)
+		batch.Set(newScoreKey, []byte{}, nil)
+
+		// Update member index
+		batch.Set(memberKey, encodeScore(newScore), nil)
+		changedCount++
+	}
+
+	if changedCount > 0 {
+		if addedCount > 0 {
+			batch.Set(zlenKey, []byte(strconv.FormatInt(currentZLen+addedCount, 10)), nil)
+		}
+		if err := kvdb.db.Apply(batch, kvdb.wo); err != nil {
+			return nil, err
+		}
+	}
+
+	if incr {
+		return strconv.FormatFloat(lastIncrScore, 'f', -1, 64), nil
+	}
+
+	if ch {
+		return changedCount, nil
+	}
+	return addedCount, nil
+}
+
+func zcard(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) != 2 {
+		return 0, errors.New("ERR wrong number of arguments for 'zcard' command")
+	}
+	key := args[1]
+	zlenKey := []byte(key + ":zlen")
+	if data, err := kvdb.lookup(zlenKey); err == nil {
+		val, _ := strconv.ParseInt(string(data), 10, 64)
+		return val, nil
+	}
+	return 0, nil
+}
+
+func zscore(bitdb *sync.Map, kvdb *pebbledb, args []string) (interface{}, error) {
+	if len(args) != 3 {
+		return nil, errors.New("ERR wrong number of arguments for 'zscore' command")
+	}
+	key := args[1]
+	member := args[2]
+	memberKey := []byte(fmt.Sprintf("%s:z:m:%s", key, member))
+	if data, err := kvdb.lookup(memberKey); err == nil {
+		score := decodeScore(data)
+		return strconv.FormatFloat(score, 'f', -1, 64), nil
+	}
+	return nil, nil
+}
+
+func zincrby(bitdb *sync.Map, kvdb *pebbledb, args []string) (string, error) {
+	if len(args) != 4 {
+		return "", errors.New("ERR wrong number of arguments for 'zincrby' command")
+	}
+	key := args[1]
+	increment := args[2]
+	member := args[3]
+	res, err := zadd(bitdb, kvdb, []string{"zadd", key, "INCR", increment, member})
+	if err != nil {
+		return "", err
+	}
+	return res.(string), nil
+}
+
+func zcount(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) != 4 {
+		return 0, errors.New("ERR wrong number of arguments for 'zcount' command")
+	}
+	key := args[1]
+	minScore, minEx, err := parseScoreBound(args[2])
+	if err != nil {
+		return 0, err
+	}
+	maxScore, maxEx, err := parseScoreBound(args[3])
+	if err != nil {
+		return 0, err
+	}
+
+	prefix := []byte(key + ":z:s:")
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	count := int64(0)
+	startKey := makeZSetScoreKey(key, minScore, "")
+	for iter.SeekGE(startKey); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
+		score := decodeScore(iter.Key()[len(prefix) : len(prefix)+8])
+		if score > maxScore || (maxEx && score == maxScore) {
+			break
+		}
+		if minEx && score == minScore {
+			continue
+		}
+		count++
+	}
+	return count, nil
+}
+
+func zrange(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]string, error) {
+	if len(args) < 4 {
+		return nil, errors.New("ERR wrong number of arguments for 'zrange' command")
+	}
+	key := args[1]
+	start, _ := strconv.ParseInt(args[2], 10, 64)
+	stop, _ := strconv.ParseInt(args[3], 10, 64)
+	withScores := false
+	if len(args) > 4 && strings.ToUpper(args[4]) == "WITHSCORES" {
+		withScores = true
+	}
+
+	zlen, _ := zcard(bitdb, kvdb, []string{"zcard", key})
+	start, stop = getRangeStartStop(start, stop, zlen)
+	if start > stop {
+		return []string{}, nil
+	}
+
+	prefix := []byte(key + ":z:s:")
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	var results []string
+	count := int64(0)
+	for iter.SeekGE(prefix); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
+		if count >= start && count <= stop {
+			score := decodeScore(iter.Key()[len(prefix) : len(prefix)+8])
+			member := string(iter.Key()[len(prefix)+9:])
+			results = append(results, member)
+			if withScores {
+				results = append(results, strconv.FormatFloat(score, 'f', -1, 64))
+			}
+		}
+		count++
+		if count > stop {
+			break
+		}
+	}
+	return results, nil
+}
+
+func zrevrange(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]string, error) {
+	if len(args) < 4 {
+		return nil, errors.New("ERR wrong number of arguments for 'zrevrange' command")
+	}
+	key := args[1]
+	start, _ := strconv.ParseInt(args[2], 10, 64)
+	stop, _ := strconv.ParseInt(args[3], 10, 64)
+	withScores := false
+	if len(args) > 4 && strings.ToUpper(args[4]) == "WITHSCORES" {
+		withScores = true
+	}
+
+	zlen, _ := zcard(bitdb, kvdb, []string{"zcard", key})
+	start, stop = getRangeStartStop(start, stop, zlen)
+	if start > stop {
+		return []string{}, nil
+	}
+
+	prefix := []byte(key + ":z:s:")
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	var results []string
+	count := int64(0)
+	// To go backwards, we need to find the end of the prefix
+	upperBound := []byte(key + ":z:s;") // ';' is after ':'
+	for iter.SeekLT(upperBound); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Prev() {
+		if count >= start && count <= stop {
+			score := decodeScore(iter.Key()[len(prefix) : len(prefix)+8])
+			member := string(iter.Key()[len(prefix)+9:])
+			results = append(results, member)
+			if withScores {
+				results = append(results, strconv.FormatFloat(score, 'f', -1, 64))
+			}
+		}
+		count++
+		if count > stop {
+			break
+		}
+	}
+	return results, nil
+}
+
+func zrangebyscore(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]string, error) {
+	if len(args) < 4 {
+		return nil, errors.New("ERR wrong number of arguments for 'zrangebyscore' command")
+	}
+	key := args[1]
+	minScore, minEx, err := parseScoreBound(args[2])
+	if err != nil {
+		return nil, err
+	}
+	maxScore, maxEx, err := parseScoreBound(args[3])
+	if err != nil {
+		return nil, err
+	}
+
+	withScores := false
+	offset := int64(0)
+	count := int64(-1)
+
+	for i := 4; i < len(args); i++ {
+		arg := strings.ToUpper(args[i])
+		if arg == "WITHSCORES" {
+			withScores = true
+		} else if arg == "LIMIT" && i+2 < len(args) {
+			offset, _ = strconv.ParseInt(args[i+1], 10, 64)
+			count, _ = strconv.ParseInt(args[i+2], 10, 64)
+			i += 2
+		}
+	}
+
+	prefix := []byte(key + ":z:s:")
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	var results []string
+	skipped := int64(0)
+	found := int64(0)
+
+	startKey := makeZSetScoreKey(key, minScore, "")
+	for iter.SeekGE(startKey); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
+		score := decodeScore(iter.Key()[len(prefix) : len(prefix)+8])
+		if score > maxScore || (maxEx && score == maxScore) {
+			break
+		}
+		if minEx && score == minScore {
+			continue
+		}
+
+		if skipped < offset {
+			skipped++
+			continue
+		}
+
+		member := string(iter.Key()[len(prefix)+9:])
+		results = append(results, member)
+		if withScores {
+			results = append(results, strconv.FormatFloat(score, 'f', -1, 64))
+		}
+		found++
+		if count != -1 && found >= count {
+			break
+		}
+	}
+	return results, nil
+}
+
+func zrevrangebyscore(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]string, error) {
+	if len(args) < 4 {
+		return nil, errors.New("ERR wrong number of arguments for 'zrevrangebyscore' command")
+	}
+	key := args[1]
+	maxScore, maxEx, err := parseScoreBound(args[2])
+	if err != nil {
+		return nil, err
+	}
+	minScore, minEx, err := parseScoreBound(args[3])
+	if err != nil {
+		return nil, err
+	}
+
+	withScores := false
+	offset := int64(0)
+	count := int64(-1)
+
+	for i := 4; i < len(args); i++ {
+		arg := strings.ToUpper(args[i])
+		if arg == "WITHSCORES" {
+			withScores = true
+		} else if arg == "LIMIT" && i+2 < len(args) {
+			offset, _ = strconv.ParseInt(args[i+1], 10, 64)
+			count, _ = strconv.ParseInt(args[i+2], 10, 64)
+			i += 2
+		}
+	}
+
+	prefix := []byte(key + ":z:s:")
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	var results []string
+	skipped := int64(0)
+	found := int64(0)
+
+	// For reverse, we start from maxScore
+	startKey := makeZSetScoreKey(key, maxScore, "\xff")
+	for iter.SeekLT(startKey); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Prev() {
+		score := decodeScore(iter.Key()[len(prefix) : len(prefix)+8])
+		if score < minScore || (minEx && score == minScore) {
+			break
+		}
+		if maxEx && score == maxScore {
+			continue
+		}
+
+		if skipped < offset {
+			skipped++
+			continue
+		}
+
+		member := string(iter.Key()[len(prefix)+9:])
+		results = append(results, member)
+		if withScores {
+			results = append(results, strconv.FormatFloat(score, 'f', -1, 64))
+		}
+		found++
+		if count != -1 && found >= count {
+			break
+		}
+	}
+	return results, nil
+}
+
+func zrank(bitdb *sync.Map, kvdb *pebbledb, args []string) (interface{}, error) {
+	if len(args) != 3 {
+		return nil, errors.New("ERR wrong number of arguments for 'zrank' command")
+	}
+	key := args[1]
+	member := args[2]
+
+	memberKey := []byte(fmt.Sprintf("%s:z:m:%s", key, member))
+	if _, err := kvdb.lookup(memberKey); err != nil {
+		return nil, nil // Not found
+	}
+
+	prefix := []byte(key + ":z:s:")
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	rank := int64(0)
+	for iter.SeekGE(prefix); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
+		m := string(iter.Key()[len(prefix)+9:])
+		if m == member {
+			return rank, nil
+		}
+		rank++
+	}
+	return nil, nil
+}
+
+func zrevrank(bitdb *sync.Map, kvdb *pebbledb, args []string) (interface{}, error) {
+	if len(args) != 3 {
+		return nil, errors.New("ERR wrong number of arguments for 'zrevrank' command")
+	}
+	key := args[1]
+	member := args[2]
+
+	memberKey := []byte(fmt.Sprintf("%s:z:m:%s", key, member))
+	if _, err := kvdb.lookup(memberKey); err != nil {
+		return nil, nil // Not found
+	}
+
+	prefix := []byte(key + ":z:s:")
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	rank := int64(0)
+	upperBound := []byte(key + ":z:s;")
+	for iter.SeekLT(upperBound); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Prev() {
+		m := string(iter.Key()[len(prefix)+9:])
+		if m == member {
+			return rank, nil
+		}
+		rank++
+	}
+	return nil, nil
+}
+
+func zremrangebyrank(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) != 4 {
+		return 0, errors.New("ERR wrong number of arguments for 'zremrangebyrank' command")
+	}
+	key := args[1]
+	start, _ := strconv.ParseInt(args[2], 10, 64)
+	stop, _ := strconv.ParseInt(args[3], 10, 64)
+
+	zlen, _ := zcard(bitdb, kvdb, []string{"zcard", key})
+	start, stop = getRangeStartStop(start, stop, zlen)
+	if start > stop {
+		return 0, nil
+	}
+
+	prefix := []byte(key + ":z:s:")
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	var toRemove []string
+	count := int64(0)
+	for iter.SeekGE(prefix); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
+		if count >= start && count <= stop {
+			member := string(iter.Key()[len(prefix)+9:])
+			toRemove = append(toRemove, member)
+		}
+		count++
+		if count > stop {
+			break
+		}
+	}
+
+	if len(toRemove) > 0 {
+		return zrem(bitdb, kvdb, append([]string{"zrem", key}, toRemove...))
+	}
+	return 0, nil
+}
+
+func zremrangebyscore(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) != 4 {
+		return 0, errors.New("ERR wrong number of arguments for 'zremrangebyscore' command")
+	}
+	key := args[1]
+	minScore, minEx, err := parseScoreBound(args[2])
+	if err != nil {
+		return 0, err
+	}
+	maxScore, maxEx, err := parseScoreBound(args[3])
+	if err != nil {
+		return 0, err
+	}
+
+	prefix := []byte(key + ":z:s:")
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	var toRemove []string
+	startKey := makeZSetScoreKey(key, minScore, "")
+	for iter.SeekGE(startKey); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
+		score := decodeScore(iter.Key()[len(prefix) : len(prefix)+8])
+		if score > maxScore || (maxEx && score == maxScore) {
+			break
+		}
+		if minEx && score == minScore {
+			continue
+		}
+		member := string(iter.Key()[len(prefix)+9:])
+		toRemove = append(toRemove, member)
+	}
+
+	if len(toRemove) > 0 {
+		return zrem(bitdb, kvdb, append([]string{"zrem", key}, toRemove...))
+	}
+	return 0, nil
+}
+
+func zremrangebylex(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) != 4 {
+		return 0, errors.New("ERR wrong number of arguments for 'zremrangebylex' command")
+	}
+	key := args[1]
+	minLex := args[2]
+	maxLex := args[3]
+
+	// ZREMRANGEBYLEX only works if all scores are the same.
+	// We'll just iterate and check.
+	prefix := []byte(key + ":z:s:")
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	var toRemove []string
+	for iter.SeekGE(prefix); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
+		member := string(iter.Key()[len(prefix)+9:])
+		
+		// Lex comparison
+		if compareLex(member, minLex) >= 0 && compareLex(member, maxLex) <= 0 {
+			toRemove = append(toRemove, member)
+		}
+	}
+
+	if len(toRemove) > 0 {
+		return zrem(bitdb, kvdb, append([]string{"zrem", key}, toRemove...))
+	}
+	return 0, nil
+}
+
+func compareLex(member, bound string) int {
+	if bound == "-" {
+		return 1
+	}
+	if bound == "+" {
+		return -1
+	}
+	ex := false
+	if bound[0] == '(' || bound[0] == '[' {
+		ex = bound[0] == '('
+		bound = bound[1:]
+	}
+	res := strings.Compare(member, bound)
+	if res == 0 && ex {
+		return -1 // Should be excluded, so we say member is "less than" bound
+	}
+	return res
+}
+
+func zlexcount(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) != 4 {
+		return 0, errors.New("ERR wrong number of arguments for 'zlexcount' command")
+	}
+	key := args[1]
+	minLex := args[2]
+	maxLex := args[3]
+
+	prefix := []byte(key + ":z:s:")
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	count := int64(0)
+	for iter.SeekGE(prefix); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
+		member := string(iter.Key()[len(prefix)+9:])
+		if compareLex(member, minLex) >= 0 && compareLex(member, maxLex) <= 0 {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func zrangebylex(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]string, error) {
+	if len(args) < 4 {
+		return nil, errors.New("ERR wrong number of arguments for 'zrangebylex' command")
+	}
+	key := args[1]
+	minLex := args[2]
+	maxLex := args[3]
+
+	offset := int64(0)
+	count := int64(-1)
+	if len(args) > 4 && strings.ToUpper(args[4]) == "LIMIT" && len(args) == 7 {
+		offset, _ = strconv.ParseInt(args[5], 10, 64)
+		count, _ = strconv.ParseInt(args[6], 10, 64)
+	}
+
+	prefix := []byte(key + ":z:s:")
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	var results []string
+	skipped := int64(0)
+	found := int64(0)
+
+	for iter.SeekGE(prefix); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
+		member := string(iter.Key()[len(prefix)+9:])
+		if compareLex(member, minLex) >= 0 && compareLex(member, maxLex) <= 0 {
+			if skipped < offset {
+				skipped++
+				continue
+			}
+			results = append(results, member)
+			found++
+			if count != -1 && found >= count {
+				break
+			}
+		}
+	}
+	return results, nil
+}
+
+func zunionstore(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) < 4 {
+		return 0, errors.New("ERR wrong number of arguments for 'zunionstore' command")
+	}
+	dstKey := args[1]
+	numKeys, _ := strconv.Atoi(args[2])
+	if len(args) < 3+numKeys {
+		return 0, errors.New("ERR syntax error")
+	}
+
+	keys := args[3 : 3+numKeys]
+	weights := make([]float64, numKeys)
+	for i := range weights {
+		weights[i] = 1.0
+	}
+	aggregate := "SUM"
+
+	idx := 3 + numKeys
+	for idx < len(args) {
+		arg := strings.ToUpper(args[idx])
+		if arg == "WEIGHTS" && idx+numKeys < len(args) {
+			for i := 0; i < numKeys; i++ {
+				weights[i], _ = strconv.ParseFloat(args[idx+1+i], 64)
+			}
+			idx += 1 + numKeys
+		} else if arg == "AGGREGATE" && idx+1 < len(args) {
+			aggregate = strings.ToUpper(args[idx+1])
+			idx += 2
+		} else {
+			break
+		}
+	}
+
+	unionMap := make(map[string]float64)
+	for i, key := range keys {
+		prefix := []byte(key + ":z:s:")
+		iter := kvdb.db.NewIter(kvdb.ro)
+		for iter.SeekGE(prefix); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
+			score := decodeScore(iter.Key()[len(prefix) : len(prefix)+8])
+			member := string(iter.Key()[len(prefix)+9:])
+			val := score * weights[i]
+
+			if current, ok := unionMap[member]; ok {
+				if aggregate == "SUM" {
+					unionMap[member] = current + val
+				} else if aggregate == "MIN" {
+					if val < current {
+						unionMap[member] = val
+					}
+				} else if aggregate == "MAX" {
+					if val > current {
+						unionMap[member] = val
+					}
+				}
+			} else {
+				unionMap[member] = val
+			}
+		}
+		iter.Close()
+	}
+
+	del(bitdb, kvdb, []string{"del", dstKey})
+	if len(unionMap) > 0 {
+		zaddArgs := []string{"zadd", dstKey}
+		for m, s := range unionMap {
+			zaddArgs = append(zaddArgs, strconv.FormatFloat(s, 'f', -1, 64), m)
+		}
+		res, err := zadd(bitdb, kvdb, zaddArgs)
+		if err != nil {
+			return 0, err
+		}
+		return res.(int64), nil
+	}
+	return 0, nil
+}
+
+func zinterstore(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) < 4 {
+		return 0, errors.New("ERR wrong number of arguments for 'zinterstore' command")
+	}
+	dstKey := args[1]
+	numKeys, _ := strconv.Atoi(args[2])
+	if len(args) < 3+numKeys {
+		return 0, errors.New("ERR syntax error")
+	}
+
+	keys := args[3 : 3+numKeys]
+	weights := make([]float64, numKeys)
+	for i := range weights {
+		weights[i] = 1.0
+	}
+	aggregate := "SUM"
+
+	idx := 3 + numKeys
+	for idx < len(args) {
+		arg := strings.ToUpper(args[idx])
+		if arg == "WEIGHTS" && idx+numKeys < len(args) {
+			for i := 0; i < numKeys; i++ {
+				weights[i], _ = strconv.ParseFloat(args[idx+1+i], 64)
+			}
+			idx += 1 + numKeys
+		} else if arg == "AGGREGATE" && idx+1 < len(args) {
+			aggregate = strings.ToUpper(args[idx+1])
+			idx += 2
+		} else {
+			break
+		}
+	}
+
+	interMap := make(map[string]float64)
+	// Initialize with first key
+	prefix0 := []byte(keys[0] + ":z:s:")
+	iter0 := kvdb.db.NewIter(kvdb.ro)
+	for iter0.SeekGE(prefix0); iter0.Valid() && bytes.HasPrefix(iter0.Key(), prefix0); iter0.Next() {
+		score := decodeScore(iter0.Key()[len(prefix0) : len(prefix0)+8])
+		member := string(iter0.Key()[len(prefix0)+9:])
+		interMap[member] = score * weights[0]
+	}
+	iter0.Close()
+
+	for i := 1; i < numKeys; i++ {
+		newInterMap := make(map[string]float64)
+		key := keys[i]
+		for member, current := range interMap {
+			memberKey := []byte(fmt.Sprintf("%s:z:m:%s", key, member))
+			if data, err := kvdb.lookup(memberKey); err == nil {
+				score := decodeScore(data)
+				val := score * weights[i]
+				if aggregate == "SUM" {
+					newInterMap[member] = current + val
+				} else if aggregate == "MIN" {
+					if val < current {
+						newInterMap[member] = val
+					} else {
+						newInterMap[member] = current
+					}
+				} else if aggregate == "MAX" {
+					if val > current {
+						newInterMap[member] = val
+					} else {
+						newInterMap[member] = current
+					}
+				}
+			}
+		}
+		interMap = newInterMap
+		if len(interMap) == 0 {
+			break
+		}
+	}
+
+	del(bitdb, kvdb, []string{"del", dstKey})
+	if len(interMap) > 0 {
+		zaddArgs := []string{"zadd", dstKey}
+		for m, s := range interMap {
+			zaddArgs = append(zaddArgs, strconv.FormatFloat(s, 'f', -1, 64), m)
+		}
+		res, err := zadd(bitdb, kvdb, zaddArgs)
+		if err != nil {
+			return 0, err
+		}
+		return res.(int64), nil
+	}
+	return 0, nil
+}
+
+func zscan(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]interface{}, error) {
+	if len(args) < 3 {
+		return nil, errors.New("ERR wrong number of arguments for 'zscan' command")
+	}
+	key := args[1]
+	prefix := []byte(key + ":z:s:")
+	var items []string
+
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	for iter.SeekGE(prefix); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
+		score := decodeScore(iter.Key()[len(prefix) : len(prefix)+8])
+		member := string(iter.Key()[len(prefix)+9:])
+		items = append(items, member, strconv.FormatFloat(score, 'f', -1, 64))
+	}
+
+	return []interface{}{"0", items}, nil
+}
+
+func zpopmin(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]string, error) {
+	if len(args) < 2 || len(args) > 3 {
+		return nil, errors.New("ERR wrong number of arguments for 'zpopmin' command")
+	}
+	key := args[1]
+	count := 1
+	if len(args) == 3 {
+		var err error
+		count, err = strconv.Atoi(args[2])
+		if err != nil {
+			return nil, errors.New("ERR value is not an integer or out of range")
+		}
+	}
+	if count <= 0 {
+		return []string{}, nil
+	}
+
+	prefix := []byte(key + ":z:s:")
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	var results []string
+	var toRemove []string
+	found := 0
+	for iter.SeekGE(prefix); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix) && found < count; iter.Next() {
+		score := decodeScore(iter.Key()[len(prefix) : len(prefix)+8])
+		member := string(iter.Key()[len(prefix)+9:])
+		results = append(results, member, strconv.FormatFloat(score, 'f', -1, 64))
+		toRemove = append(toRemove, member)
+		found++
+	}
+
+	if len(toRemove) > 0 {
+		_, err := zrem(bitdb, kvdb, append([]string{"zrem", key}, toRemove...))
+		if err != nil {
+			return nil, err
+		}
+	}
+	return results, nil
+}
+
+func zpopmax(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]string, error) {
+	if len(args) < 2 || len(args) > 3 {
+		return nil, errors.New("ERR wrong number of arguments for 'zpopmax' command")
+	}
+	key := args[1]
+	count := 1
+	if len(args) == 3 {
+		var err error
+		count, err = strconv.Atoi(args[2])
+		if err != nil {
+			return nil, errors.New("ERR value is not an integer or out of range")
+		}
+	}
+	if count <= 0 {
+		return []string{}, nil
+	}
+
+	prefix := []byte(key + ":z:s:")
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	var results []string
+	var toRemove []string
+	found := 0
+	upperBound := []byte(key + ":z:s;")
+	for iter.SeekLT(upperBound); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix) && found < count; iter.Prev() {
+		score := decodeScore(iter.Key()[len(prefix) : len(prefix)+8])
+		member := string(iter.Key()[len(prefix)+9:])
+		results = append(results, member, strconv.FormatFloat(score, 'f', -1, 64))
+		toRemove = append(toRemove, member)
+		found++
+	}
+
+	if len(toRemove) > 0 {
+		_, err := zrem(bitdb, kvdb, append([]string{"zrem", key}, toRemove...))
+		if err != nil {
+			return nil, err
+		}
+	}
+	return results, nil
+}
+
+func zrem(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) < 3 {
+		return 0, errors.New("ERR wrong number of arguments for 'zrem' command")
+	}
+	key := args[1]
+	members := args[2:]
+
+	batch := kvdb.db.NewBatch()
+	removedCount := int64(0)
+
+	zlenKey := []byte(key + ":zlen")
+	var currentZLen int64 = 0
+	if data, err := kvdb.lookup(zlenKey); err == nil {
+		currentZLen, _ = strconv.ParseInt(string(data), 10, 64)
+	}
+
+	for _, member := range members {
+		memberKey := []byte(fmt.Sprintf("%s:z:m:%s", key, member))
+		if data, err := kvdb.lookup(memberKey); err == nil {
+			score := decodeScore(data)
+			scoreKey := makeZSetScoreKey(key, score, member)
+			batch.Delete(scoreKey, nil)
+			batch.Delete(memberKey, nil)
+			removedCount++
+		}
+	}
+
+	if removedCount > 0 {
+		newLen := currentZLen - removedCount
+		if newLen <= 0 {
+			batch.Delete(zlenKey, nil)
+		} else {
+			batch.Set(zlenKey, []byte(strconv.FormatInt(newLen, 10)), nil)
+		}
+		if err := kvdb.db.Apply(batch, kvdb.wo); err != nil {
+			return 0, err
+		}
+	}
+
+	return removedCount, nil
 }
 
 func hsetnx(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {

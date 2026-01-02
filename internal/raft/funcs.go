@@ -3,6 +3,7 @@ package raft
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -885,6 +886,431 @@ func Incrby(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand)
 		return
 	}
 
+	if data, ok := result.Response.([]byte); ok && len(data) == 8 {
+		val := binary.BigEndian.Uint64(data)
+		conn.WriteInt64(int64(val))
+	} else {
+		conn.WriteInt64(0)
+	}
+}
+
+func Zadd(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+
+	data, ok := result.Response.([]byte)
+	if !ok || data == nil {
+		conn.WriteInt64(0)
+		return
+	}
+
+	isIncr := false
+	for _, arg := range cmd.Args {
+		if strings.ToUpper(arg) == "INCR" {
+			isIncr = true
+			break
+		}
+	}
+
+	if isIncr {
+		conn.WriteBulk(data)
+	} else {
+		if len(data) == 8 {
+			val := binary.BigEndian.Uint64(data)
+			conn.WriteInt64(int64(val))
+		} else {
+			conn.WriteInt64(0)
+		}
+	}
+}
+
+func Zcard(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	conn.WriteInt64(result.Response.(int64))
+}
+
+func Zscore(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	if result.Response == nil {
+		conn.WriteNull()
+	} else {
+		conn.WriteBulkString(result.Response.(string))
+	}
+}
+
+func Zincrby(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	conn.WriteBulk(result.Response.([]byte))
+}
+
+func Zcount(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	conn.WriteInt64(result.Response.(int64))
+}
+
+func Zlexcount(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	conn.WriteInt64(result.Response.(int64))
+}
+
+func Zrange(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	items := result.Response.([]string)
+	conn.WriteArray(len(items))
+	for _, item := range items {
+		conn.WriteBulkString(item)
+	}
+}
+
+func Zrevrange(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	items := result.Response.([]string)
+	conn.WriteArray(len(items))
+	for _, item := range items {
+		conn.WriteBulkString(item)
+	}
+}
+
+func Zrangebyscore(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	items := result.Response.([]string)
+	conn.WriteArray(len(items))
+	for _, item := range items {
+		conn.WriteBulkString(item)
+	}
+}
+
+func Zrevrangebyscore(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	items := result.Response.([]string)
+	conn.WriteArray(len(items))
+	for _, item := range items {
+		conn.WriteBulkString(item)
+	}
+}
+
+func Zrangebylex(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	items := result.Response.([]string)
+	conn.WriteArray(len(items))
+	for _, item := range items {
+		conn.WriteBulkString(item)
+	}
+}
+
+func Zrank(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	if result.Response == nil {
+		conn.WriteNull()
+	} else {
+		conn.WriteInt64(result.Response.(int64))
+	}
+}
+
+func Zrevrank(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	if result.Response == nil {
+		conn.WriteNull()
+	} else {
+		conn.WriteInt64(result.Response.(int64))
+	}
+}
+
+func Zremrangebyrank(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	if data, ok := result.Response.([]byte); ok && len(data) == 8 {
+		val := binary.BigEndian.Uint64(data)
+		conn.WriteInt64(int64(val))
+	} else {
+		conn.WriteInt64(0)
+	}
+}
+
+func Zremrangebyscore(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	if data, ok := result.Response.([]byte); ok && len(data) == 8 {
+		val := binary.BigEndian.Uint64(data)
+		conn.WriteInt64(int64(val))
+	} else {
+		conn.WriteInt64(0)
+	}
+}
+
+func Zremrangebylex(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	if data, ok := result.Response.([]byte); ok && len(data) == 8 {
+		val := binary.BigEndian.Uint64(data)
+		conn.WriteInt64(int64(val))
+	} else {
+		conn.WriteInt64(0)
+	}
+}
+
+func Zunionstore(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	if data, ok := result.Response.([]byte); ok && len(data) == 8 {
+		val := binary.BigEndian.Uint64(data)
+		conn.WriteInt64(int64(val))
+	} else {
+		conn.WriteInt64(0)
+	}
+}
+
+func Zinterstore(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	if data, ok := result.Response.([]byte); ok && len(data) == 8 {
+		val := binary.BigEndian.Uint64(data)
+		conn.WriteInt64(int64(val))
+	} else {
+		conn.WriteInt64(0)
+	}
+}
+
+func Zscan(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	res := result.Response.([]interface{})
+	conn.WriteArray(2)
+	conn.WriteBulkString(res[0].(string))
+	items := res[1].([]string)
+	conn.WriteArray(len(items))
+	for _, item := range items {
+		conn.WriteBulkString(item)
+	}
+}
+
+func Zpopmin(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	if result.Response == nil {
+		conn.WriteArray(0)
+		return
+	}
+	var items []string
+	if err := json.Unmarshal(result.Response.([]byte), &items); err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	conn.WriteArray(len(items))
+	for _, item := range items {
+		conn.WriteBulkString(item)
+	}
+}
+
+func Zpopmax(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	if result.Response == nil {
+		conn.WriteArray(0)
+		return
+	}
+	var items []string
+	if err := json.Unmarshal(result.Response.([]byte), &items); err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	conn.WriteArray(len(items))
+	for _, item := range items {
+		conn.WriteBulkString(item)
+	}
+}
+
+func Bzpopmin(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	if len(cmd.Args) < 3 {
+		conn.WriteError("ERR wrong number of arguments for 'bzpopmin' command")
+		return
+	}
+	keys := cmd.Args[1 : len(cmd.Args)-1]
+	timeoutStr := cmd.Args[len(cmd.Args)-1]
+	timeout, err := strconv.ParseFloat(timeoutStr, 64)
+	if err != nil {
+		conn.WriteError("ERR timeout is not a float or out of range")
+		return
+	}
+
+	var deadline time.Time
+	if timeout > 0 {
+		deadline = time.Now().Add(time.Duration(timeout * float64(time.Second)))
+	}
+
+	for {
+		for _, key := range keys {
+			cardCmd := RedisCommand{
+				DB:   db,
+				Args: []string{"zcard", key},
+			}
+			cardRes, err := raftRead(nh, cardCmd)
+			if err == nil && cardRes.Response != nil {
+				card := cardRes.Response.(int64)
+				if card > 0 {
+					popCmd := RedisCommand{
+						DB:   db,
+						Args: []string{"zpopmin", key, "1"},
+					}
+					popRes, err := raftWrite(nh, popCmd)
+					if err == nil && popRes.Response != nil {
+						var items []string
+						if err := json.Unmarshal(popRes.Response.([]byte), &items); err == nil && len(items) >= 2 {
+							conn.WriteArray(3)
+							conn.WriteBulkString(key)
+							conn.WriteBulkString(items[0])
+							conn.WriteBulkString(items[1])
+							return
+						}
+					}
+				}
+			}
+		}
+
+		if timeout > 0 && time.Now().After(deadline) {
+			conn.WriteNull()
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func Bzpopmax(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	if len(cmd.Args) < 3 {
+		conn.WriteError("ERR wrong number of arguments for 'bzpopmax' command")
+		return
+	}
+	keys := cmd.Args[1 : len(cmd.Args)-1]
+	timeoutStr := cmd.Args[len(cmd.Args)-1]
+	timeout, err := strconv.ParseFloat(timeoutStr, 64)
+	if err != nil {
+		conn.WriteError("ERR timeout is not a float or out of range")
+		return
+	}
+
+	var deadline time.Time
+	if timeout > 0 {
+		deadline = time.Now().Add(time.Duration(timeout * float64(time.Second)))
+	}
+
+	for {
+		for _, key := range keys {
+			cardCmd := RedisCommand{
+				DB:   db,
+				Args: []string{"zcard", key},
+			}
+			cardRes, err := raftRead(nh, cardCmd)
+			if err == nil && cardRes.Response != nil {
+				card := cardRes.Response.(int64)
+				if card > 0 {
+					popCmd := RedisCommand{
+						DB:   db,
+						Args: []string{"zpopmax", key, "1"},
+					}
+					popRes, err := raftWrite(nh, popCmd)
+					if err == nil && popRes.Response != nil {
+						var items []string
+						if err := json.Unmarshal(popRes.Response.([]byte), &items); err == nil && len(items) >= 2 {
+							conn.WriteArray(3)
+							conn.WriteBulkString(key)
+							conn.WriteBulkString(items[0])
+							conn.WriteBulkString(items[1])
+							return
+						}
+					}
+				}
+			}
+		}
+
+		if timeout > 0 && time.Now().After(deadline) {
+			conn.WriteNull()
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func Zrem(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
 	if data, ok := result.Response.([]byte); ok && len(data) == 8 {
 		val := binary.BigEndian.Uint64(data)
 		conn.WriteInt64(int64(val))
