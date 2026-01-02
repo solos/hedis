@@ -454,6 +454,7 @@ func init() {
 	commandRegistry["set"] = raft.Set
 	commandRegistry["get"] = raft.Get
 	commandRegistry["keys"] = raft.Keys
+	commandRegistry["ping"] = raft.Ping
 	commandRegistry["del"] = raft.Del
 	commandRegistry["incr"] = raft.Incr
 	commandRegistry["incrby"] = raft.Incrby
@@ -504,7 +505,7 @@ func (s *service) Send(conn redcon.Conn, args []string, opts *SendOptions) {
 	cmdName := strings.ToLower(args[0])
 
 	// Key 预处理：添加 DB 前缀
-	if len(args) >= 2 {
+	if len(args) >= 2 && cmdName != "ping" {
 		args[1] = raft.GenKey(args[1], db)
 		// 特殊指令处理：bit相关指令可能涉及第二个Key
 		switch cmdName {

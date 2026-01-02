@@ -112,6 +112,18 @@ func Keys(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
 	conn.WriteAny(result.Response)
 }
 
+func Ping(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	if len(cmd.Args) > 2 {
+		conn.WriteError("ERR wrong number of arguments for 'ping' command")
+		return
+	}
+	if len(cmd.Args) == 2 {
+		conn.WriteString(cmd.Args[1])
+		return
+	}
+	conn.WriteString("PONG")
+}
+
 func Set(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
 
 	_, err := raftWrite(nh, cmd)
