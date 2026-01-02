@@ -302,7 +302,7 @@ func incrby(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
 
 }
 
-func delete(bitdb *sync.Map, kvdb *pebbledb, args []string) error {
+func del(bitdb *sync.Map, kvdb *pebbledb, args []string) error {
 
 	if len(args) < 2 {
 		msg := "ERR wrong number of arguments for '" + string(args[0]) + "' command"
@@ -702,7 +702,7 @@ func sdiffstore(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
 	}
 
 	// Clear destination
-	delete(bitdb, kvdb, []string{"del", dstKey})
+	del(bitdb, kvdb, []string{"del", dstKey})
 
 	if len(res) > 0 {
 		saddArgs := append([]string{"sadd", dstKey}, res...)
@@ -722,7 +722,7 @@ func sinterstore(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) 
 		return 0, err
 	}
 
-	delete(bitdb, kvdb, []string{"del", dstKey})
+	del(bitdb, kvdb, []string{"del", dstKey})
 
 	if len(res) > 0 {
 		saddArgs := append([]string{"sadd", dstKey}, res...)
@@ -742,7 +742,7 @@ func sunionstore(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) 
 		return 0, err
 	}
 
-	delete(bitdb, kvdb, []string{"del", dstKey})
+	del(bitdb, kvdb, []string{"del", dstKey})
 
 	if len(res) > 0 {
 		saddArgs := append([]string{"sadd", dstKey}, res...)
@@ -805,6 +805,279 @@ func srandmember(bitdb *sync.Map, kvdb *pebbledb, args []string) (interface{}, e
 	}
 
 	return members[:count], nil
+}
+
+func hset(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) < 4 || len(args)%2 != 0 {
+		return 0, errors.New("ERR wrong number of arguments for 'hset' command")
+	}
+	key := args[1]
+	
+	lenKey := []byte(key + ":hlen")
+	var currentLen int64 = 0
+	if data, err := kvdb.lookup(lenKey); err == nil {
+		currentLen, _ = strconv.ParseInt(string(data), 10, 64)
+	}
+
+	batch := kvdb.db.NewBatch()
+	addedCount := int64(0)
+
+	for i := 2; i < len(args); i += 2 {
+		field := args[i]
+		value := args[i+1]
+		fieldKey := []byte(fmt.Sprintf("%s:h:%s", key, field))
+		
+		if _, err := kvdb.lookup(fieldKey); err == pebble.ErrNotFound {
+			addedCount++
+		}
+		batch.Set(fieldKey, []byte(value), nil)
+	}
+
+	if addedCount > 0 || len(args) > 2 {
+		newLen := currentLen + addedCount
+		batch.Set(lenKey, []byte(strconv.FormatInt(newLen, 10)), nil)
+		if err := kvdb.db.Apply(batch, kvdb.wo); err != nil {
+			return 0, err
+		}
+	}
+
+	return addedCount, nil
+}
+
+func hget(bitdb *sync.Map, kvdb *pebbledb, args []string) (interface{}, error) {
+	if len(args) != 3 {
+		return nil, errors.New("ERR wrong number of arguments for 'hget' command")
+	}
+	key := args[1]
+	field := args[2]
+	fieldKey := []byte(fmt.Sprintf("%s:h:%s", key, field))
+	
+	val, err := kvdb.lookup(fieldKey)
+	if err == pebble.ErrNotFound {
+		return nil, nil
+	}
+	return string(val), err
+}
+
+func hdel(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) < 3 {
+		return 0, errors.New("ERR wrong number of arguments for 'hdel' command")
+	}
+	key := args[1]
+	fields := args[2:]
+
+	lenKey := []byte(key + ":hlen")
+	var currentLen int64 = 0
+	if data, err := kvdb.lookup(lenKey); err == nil {
+		currentLen, _ = strconv.ParseInt(string(data), 10, 64)
+	}
+
+	batch := kvdb.db.NewBatch()
+	removedCount := int64(0)
+
+	for _, field := range fields {
+		fieldKey := []byte(fmt.Sprintf("%s:h:%s", key, field))
+		if _, err := kvdb.lookup(fieldKey); err == nil {
+			batch.Delete(fieldKey, nil)
+			removedCount++
+		}
+	}
+
+	if removedCount > 0 {
+		newLen := currentLen - removedCount
+		if newLen <= 0 {
+			batch.Delete(lenKey, nil)
+		} else {
+			batch.Set(lenKey, []byte(strconv.FormatInt(newLen, 10)), nil)
+		}
+		if err := kvdb.db.Apply(batch, kvdb.wo); err != nil {
+			return 0, err
+		}
+	}
+
+	return removedCount, nil
+}
+
+func hlen(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) != 2 {
+		return 0, errors.New("ERR wrong number of arguments for 'hlen' command")
+	}
+	key := args[1]
+	lenKey := []byte(key + ":hlen")
+	if data, err := kvdb.lookup(lenKey); err == nil {
+		val, _ := strconv.ParseInt(string(data), 10, 64)
+		return val, nil
+	}
+	return 0, nil
+}
+
+func hexists(bitdb *sync.Map, kvdb *pebbledb, args []string) (int, error) {
+	if len(args) != 3 {
+		return 0, errors.New("ERR wrong number of arguments for 'hexists' command")
+	}
+	key := args[1]
+	field := args[2]
+	fieldKey := []byte(fmt.Sprintf("%s:h:%s", key, field))
+	if _, err := kvdb.lookup(fieldKey); err == nil {
+		return 1, nil
+	}
+	return 0, nil
+}
+
+func hgetall(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]string, error) {
+	if len(args) != 2 {
+		return nil, errors.New("ERR wrong number of arguments for 'hgetall' command")
+	}
+	key := args[1]
+	prefix := []byte(key + ":h:")
+	var results []string
+
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	for iter.SeekGE(prefix); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
+		field := string(iter.Key()[len(prefix):])
+		value := string(iter.Value())
+		results = append(results, field, value)
+	}
+
+	return results, nil
+}
+
+func hscan(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]interface{}, error) {
+	if len(args) < 3 {
+		return nil, errors.New("ERR wrong number of arguments for 'hscan' command")
+	}
+	key := args[1]
+	prefix := []byte(key + ":h:")
+	var items []string
+
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	for iter.SeekGE(prefix); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
+		field := string(iter.Key()[len(prefix):])
+		value := string(iter.Value())
+		items = append(items, field, value)
+	}
+
+	return []interface{}{"0", items}, nil
+}
+
+func sscan(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]interface{}, error) {
+	if len(args) < 3 {
+		return nil, errors.New("ERR wrong number of arguments for 'sscan' command")
+	}
+	key := args[1]
+	prefix := []byte(key + ":s:")
+	var items []string
+
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	for iter.SeekGE(prefix); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
+		member := string(iter.Key()[len(prefix):])
+		items = append(items, member)
+	}
+
+	return []interface{}{"0", items}, nil
+}
+
+func hkeys(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]string, error) {
+	if len(args) != 2 {
+		return nil, errors.New("ERR wrong number of arguments for 'hkeys' command")
+	}
+	key := args[1]
+	prefix := []byte(key + ":h:")
+	var results []string
+
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	for iter.SeekGE(prefix); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
+		field := string(iter.Key()[len(prefix):])
+		results = append(results, field)
+	}
+	return results, nil
+}
+
+func hvals(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]string, error) {
+	if len(args) != 2 {
+		return nil, errors.New("ERR wrong number of arguments for 'hvals' command")
+	}
+	key := args[1]
+	prefix := []byte(key + ":h:")
+	var results []string
+
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+
+	for iter.SeekGE(prefix); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
+		value := string(iter.Value())
+		results = append(results, value)
+	}
+	return results, nil
+}
+
+func hsetnx(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) != 4 {
+		return 0, errors.New("ERR wrong number of arguments for 'hsetnx' command")
+	}
+	key := args[1]
+	field := args[2]
+	value := args[3]
+	fieldKey := []byte(fmt.Sprintf("%s:h:%s", key, field))
+
+	if _, err := kvdb.lookup(fieldKey); err == nil {
+		return 0, nil // Already exists
+	}
+
+	return hset(bitdb, kvdb, []string{"hset", key, field, value})
+}
+
+func hincrby(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) != 4 {
+		return 0, errors.New("ERR wrong number of arguments for 'hincrby' command")
+	}
+	key := args[1]
+	field := args[2]
+	increment, err := strconv.ParseInt(args[3], 10, 64)
+	if err != nil {
+		return 0, errors.New("ERR value is not an integer or out of range")
+	}
+
+	fieldKey := []byte(fmt.Sprintf("%s:h:%s", key, field))
+	var currentVal int64 = 0
+	if val, err := kvdb.lookup(fieldKey); err == nil {
+		currentVal, _ = strconv.ParseInt(string(val), 10, 64)
+	}
+
+	newVal := currentVal + increment
+	_, err = hset(bitdb, kvdb, []string{"hset", key, field, strconv.FormatInt(newVal, 10)})
+	return newVal, err
+}
+
+func hincrbyfloat(bitdb *sync.Map, kvdb *pebbledb, args []string) (string, error) {
+	if len(args) != 4 {
+		return "", errors.New("ERR wrong number of arguments for 'hincrbyfloat' command")
+	}
+	key := args[1]
+	field := args[2]
+	increment, err := strconv.ParseFloat(args[3], 64)
+	if err != nil {
+		return "", errors.New("ERR value is not a valid float")
+	}
+
+	fieldKey := []byte(fmt.Sprintf("%s:h:%s", key, field))
+	var currentVal float64 = 0
+	if val, err := kvdb.lookup(fieldKey); err == nil {
+		currentVal, _ = strconv.ParseFloat(string(val), 64)
+	}
+
+	newVal := currentVal + increment
+	resStr := strconv.FormatFloat(newVal, 'f', -1, 64)
+	_, err = hset(bitdb, kvdb, []string{"hset", key, field, resStr})
+	return resStr, err
 }
 
 func scard(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {

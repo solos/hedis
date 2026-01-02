@@ -391,6 +391,190 @@ func Srandmember(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCom
 	}
 }
 
+func Hset(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	if data, ok := result.Response.([]byte); ok && len(data) == 8 {
+		val := binary.BigEndian.Uint64(data)
+		conn.WriteInt64(int64(val))
+	} else {
+		conn.WriteInt64(0)
+	}
+}
+
+func Hget(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	if result.Response == nil {
+		conn.WriteNull()
+		return
+	}
+	conn.WriteBulkString(result.Response.(string))
+}
+
+func Hdel(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	if data, ok := result.Response.([]byte); ok && len(data) == 8 {
+		val := binary.BigEndian.Uint64(data)
+		conn.WriteInt64(int64(val))
+	} else {
+		conn.WriteInt64(0)
+	}
+}
+
+func Hlen(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	conn.WriteInt64(result.Response.(int64))
+}
+
+func Hexists(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	conn.WriteInt(result.Response.(int))
+}
+
+func Hgetall(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	items := result.Response.([]string)
+	conn.WriteArray(len(items))
+	for _, item := range items {
+		conn.WriteBulkString(item)
+	}
+}
+
+func Hscan(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	res := result.Response.([]interface{})
+	conn.WriteArray(2)
+	conn.WriteBulkString(res[0].(string))
+	items := res[1].([]string)
+	conn.WriteArray(len(items))
+	for _, item := range items {
+		conn.WriteBulkString(item)
+	}
+}
+
+func Sscan(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	res := result.Response.([]interface{})
+	conn.WriteArray(2)
+	conn.WriteBulkString(res[0].(string))
+	items := res[1].([]string)
+	conn.WriteArray(len(items))
+	for _, item := range items {
+		conn.WriteBulkString(item)
+	}
+}
+
+func Hkeys(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	items := result.Response.([]string)
+	conn.WriteArray(len(items))
+	for _, item := range items {
+		conn.WriteBulkString(item)
+	}
+}
+
+func Hvals(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	items := result.Response.([]string)
+	conn.WriteArray(len(items))
+	for _, item := range items {
+		conn.WriteBulkString(item)
+	}
+}
+
+func Hmget(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	items := result.Response.([]string)
+	conn.WriteArray(len(items))
+	for _, item := range items {
+		if item == "" {
+			conn.WriteNull()
+		} else {
+			conn.WriteBulkString(item)
+		}
+	}
+}
+
+func Hincrby(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	if data, ok := result.Response.([]byte); ok && len(data) == 8 {
+		val := binary.BigEndian.Uint64(data)
+		conn.WriteInt64(int64(val))
+	} else {
+		conn.WriteInt64(0)
+	}
+}
+
+func Hincrbyfloat(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	conn.WriteBulk(result.Response.([]byte))
+}
+
+func Hsetnx(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	if data, ok := result.Response.([]byte); ok && len(data) == 8 {
+		val := binary.BigEndian.Uint64(data)
+		conn.WriteInt64(int64(val))
+	} else {
+		conn.WriteInt64(0)
+	}
+}
+
 func Lrange(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
 	result, err := raftRead(nh, cmd)
 	if err != nil {

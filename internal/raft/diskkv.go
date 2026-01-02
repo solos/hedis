@@ -315,6 +315,64 @@ func init() {
 		res, err := srandmember(d.bitdb, db, args)
 		return RedisResponse{Response: res}, err
 	}
+	readHandlers["hget"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := hget(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["hlen"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := hlen(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["hexists"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := hexists(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["hgetall"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := hgetall(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["hscan"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := hscan(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["sscan"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := sscan(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["hkeys"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := hkeys(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["hvals"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := hvals(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["hmget"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		if len(args) < 3 {
+			return RedisResponse{}, errors.New("ERR wrong number of arguments for 'hmget' command")
+		}
+		key := args[1]
+		fields := args[2:]
+		var results []string
+		for _, f := range fields {
+			val, _ := hget(d.bitdb, db, []string{"hget", key, f})
+			if val == nil {
+				results = append(results, "") // Redis returns nil for missing fields, we'll use empty string for now or handle in funcs.go
+			} else {
+				results = append(results, val.(string))
+			}
+		}
+		return RedisResponse{Response: results}, nil
+	}
 	readHandlers["getbit"] = func(d *DiskKV, args []string) (RedisResponse, error) {
 		return handleBitReadCommand(d.bitdb, args)
 	}
@@ -848,12 +906,32 @@ func handleKVWriteCommand(bitdb *sync.Map, kvdb *pebbledb, args []string) (Redis
 		var val int64
 		val, err = sunionstore(bitdb, kvdb, args)
 		resp.Response = val
+	} else if command == "hset" {
+		var val int64
+		val, err = hset(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "hdel" {
+		var val int64
+		val, err = hdel(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "hincrby" {
+		var val int64
+		val, err = hincrby(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "hincrbyfloat" {
+		var val string
+		val, err = hincrbyfloat(bitdb, kvdb, args)
+		resp.Response = val
+	} else if command == "hsetnx" {
+		var val int64
+		val, err = hsetnx(bitdb, kvdb, args)
+		resp.Response = val
 	} else if command == "spop" {
 		var val interface{}
 		val, err = spop(bitdb, kvdb, args)
 		resp.Response = val
 	} else if command == "del" {
-		err = delete(bitdb, kvdb, args)
+		err = del(bitdb, kvdb, args)
 	} else if command == "incr" {
 		var val int64
 		val, err = incr(bitdb, kvdb, args)
