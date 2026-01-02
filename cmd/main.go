@@ -16,11 +16,10 @@ import (
 	//"github.com/RoaringBitmap/roaring/roaring64"
 	//"github.com/cockroachdb/pebble"
 	//"github.com/cockroachdb/pebble/vfs"
-	//"github.com/golang/glog"
 	//"github.com/golang/protobuf/proto"
 	//"github.com/golang/snappy"
-	"github.com/tidwall/redcon"
 	"github.com/natefinch/lumberjack"
+	"github.com/tidwall/redcon"
 
 	//"hedis/internal/base"
 	"hedis/internal/auth"

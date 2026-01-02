@@ -3,13 +3,13 @@ package store
 import (
 "bytes"
 "fmt"
+"log/slog"
 "runtime"
 "sync"
 "time"
 
 "github.com/RoaringBitmap/roaring/roaring64"
 "github.com/cockroachdb/pebble"
-"github.com/golang/glog"
 "github.com/golang/protobuf/proto"
 "github.com/golang/snappy"
 
@@ -48,7 +48,7 @@ func init() {
 		db, err := pebble.Open(path, dbOptions)
 		if err != nil {
 			fmt.Println(err)
-			glog.Info(err)
+			slog.Info("failed to open db", "path", path, "error", err)
 		}
 		kvdbs[i] = db
 		i += 1
@@ -60,7 +60,7 @@ func init() {
 		db, err := pebble.Open(path, dbOptions)
 		if err != nil {
 			fmt.Println(err)
-			glog.Info(err)
+			slog.Info("failed to open listdb", "path", path, "error", err)
 		}
 		listdbs[i] = db
 		i += 1
@@ -72,7 +72,7 @@ func init() {
 		db, err := pebble.Open(path, dbOptions)
 		if err != nil {
 			fmt.Println(err)
-			glog.Info(err)
+			slog.Info("failed to open bitdb", "path", path, "error", err)
 		}
 		bitdbs[i] = db
 		i += 1
@@ -97,7 +97,7 @@ func loadStore(maps []*sync.Map, bitdbs []*pebble.DB) error {
 			obj := &pb.Value{}
 			err := proto.Unmarshal(v, obj)
 			if err != nil {
-				glog.Info(err)
+				slog.Info("failed to unmarshal value", "error", err)
 				return err
 			}
 
@@ -114,7 +114,7 @@ func loadStore(maps []*sync.Map, bitdbs []*pebble.DB) error {
 				if len(obj.LeftValue) > 0 {
 					leftData, err := snappy.Decode(nil, []byte(obj.LeftValue))
 					if err != nil {
-						glog.Info(err)
+						slog.Info("failed to decode left value", "error", err)
 						return err
 					}
 					leftRb.ReadFrom(bytes.NewReader(leftData))
@@ -123,7 +123,7 @@ func loadStore(maps []*sync.Map, bitdbs []*pebble.DB) error {
 				if len(obj.RightValue) > 0 {
 					rightData, err := snappy.Decode(nil, []byte(obj.RightValue))
 					if err != nil {
-						glog.Info(err)
+						slog.Info("failed to decode right value", "error", err)
 						return err
 					}
 					rightRb.ReadFrom(bytes.NewReader(rightData))
@@ -137,7 +137,7 @@ func loadStore(maps []*sync.Map, bitdbs []*pebble.DB) error {
 
 				originalData, err := snappy.Decode(nil, []byte(obj.Value))
 				if err != nil {
-					glog.Info(err)
+					slog.Info("failed to decode value", "error", err)
 					return err
 				}
 				rb := roaring64.New()
@@ -150,7 +150,7 @@ func loadStore(maps []*sync.Map, bitdbs []*pebble.DB) error {
 
 		}
 		if err := iter.Close(); err != nil {
-			glog.Info(err)
+			slog.Info("failed to close iterator", "error", err)
 		}
 		i += 1
 	}
@@ -223,7 +223,7 @@ func Delete(index int, key string, option *pebble.WriteOptions) error {
 func Set(index int, key string, value []byte, option *pebble.WriteOptions) error {
 	db := kvdbs[index]
 	if err := db.Set([]byte(key), value, option); err != nil {
-		glog.Info(err)
+		slog.Info("failed to set value", "key", key, "error", err)
 		return err
 	}
 	return nil
@@ -232,7 +232,7 @@ func Set(index int, key string, value []byte, option *pebble.WriteOptions) error
 func BitdbSet(index int, key string, value []byte, option *pebble.WriteOptions) error {
 	db := bitdbs[index]
 	if err := db.Set([]byte(key), value, option); err != nil {
-		glog.Info(err)
+		slog.Info("failed to set bitdb value", "key", key, "error", err)
 		return err
 	}
 	return nil
@@ -281,12 +281,12 @@ if synced >= updated {
 
 				s, err := proto.Marshal(obj)
 				if err != nil {
-					glog.Info(err)
+					slog.Info("failed to marshal bitmap object", "error", err)
 					return false
 				}
 
 				if err := BitdbSet(i, keyName, s, pebble.Sync); err != nil {
-					glog.Info(err)
+					slog.Info("failed to set bitmap to bitdb", "key", keyName, "error", err)
 					return false
 				}
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"log/slog"
 	"strconv"
 
 	"github.com/RoaringBitmap/roaring/roaring64"
@@ -24,8 +25,7 @@ func getValue(index int, key string) (string, error) {
 
 	value, err := store.Get(index, key)
 	if err != nil {
-		//glog.Info(err)
-		fmt.Println(err)
+		slog.Error("failed to get value", "key", key, "error", err)
 		return "", err
 	}
 
@@ -34,6 +34,7 @@ func getValue(index int, key string) (string, error) {
 
 	originalData, err := snappy.Decode(nil, []byte(obj.Value))
 	if err != nil {
+		slog.Error("failed to decode value", "key", key, "error", err)
 		return "", err
 	}
 
@@ -44,12 +45,12 @@ func getValue(index int, key string) (string, error) {
 func delValue(key string, db *pebble.DB) (string, error) {
 	value, closer, err := db.Get([]byte(key))
 	if err != nil {
-		//glog.Info(err)
+		slog.Error("failed to get value", "key", key, "error", err)
 		return "", err
 	}
 
 	if err := closer.Close(); err != nil {
-		glog.Info(err)
+		slog.Info("failed to close closer", "error", err)
 		return "", err
 	}
 
@@ -108,7 +109,7 @@ func addToList(index int, key string, values []string) ([]uint64, error) {
 		store.Set(index, itemKey, s, pebble.NoSync)
 		/*
 			 err != nil {
-				glog.Info(err)
+				slog.Info("failed to set value", "key", itemKey, "error", err)
 			}
 		*/
 	}
@@ -135,7 +136,6 @@ func LPush(index int, conn redcon.Conn, cmd redcon.Command) {
 
 	v, ok := store.Load(index, key)
 	if !ok {
-		//glog.Info(err)
 
 		seqIds, err := addToList(index, key, values)
 		if err != nil {
@@ -195,7 +195,6 @@ func LPop(index int, conn redcon.Conn, cmd redcon.Command) {
 
 	v, ok := store.Load(index, key)
 	if !ok {
-		//glog.Info(err)
 		conn.WriteNull()
 		return
 	}
@@ -264,7 +263,7 @@ func RPush(index int, conn redcon.Conn, cmd redcon.Command) {
 
 	v, ok := store.Load(index, key)
 	if !ok {
-		//glog.Info(err)
+		slog.Error("failed to load value", "key", key, "error", err)
 
 		seqIds, err := addToList(index, key, values)
 		if err != nil {
@@ -324,7 +323,7 @@ func RPop(index int, conn redcon.Conn, cmd redcon.Command) {
 
 	v, ok := store.Load(index, key)
 	if !ok {
-		//glog.Info(err)
+		slog.Error("failed to load value", "key", key, "error", err)
 		conn.WriteNull()
 		return
 	}

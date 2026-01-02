@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"path/filepath"
 	"strconv"
@@ -65,8 +66,7 @@ func getkey(bitdb *sync.Map, kvdb *pebbledb, args []string) (RedisResponse, erro
 		if ts > obj.ExpireAt {
 			err = kvdb.delete(key, nil)
 			if err != nil {
-				//glog.Error(err)
-				fmt.Println(err)
+				slog.Error("failed to delete value", "key", key, "error", err)
 			}
 			//conn.WriteNull()
 			resp.Response = nil
@@ -121,10 +121,8 @@ func setkey(bitdb *sync.Map, kvdb *pebbledb, args []string) error {
 
 	err = kvdb.db.Set([]byte(key), s, pebble.NoSync)
 	if err != nil {
-		//glog.Info(err)
-		msg := "Set value error"
-		err = errors.New(msg)
-		return err
+		slog.Error("failed to set value", "key", key, "error", err)
+		return errors.New("Set value error")
 	}
 	return nil
 }
@@ -221,7 +219,7 @@ func incr(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
 			}
 
 			if err := kvdb.db.Set([]byte(key), s, pebble.NoSync); err != nil {
-				//glog.Info(err)
+				slog.Error("failed to set value", "key", key, "error", err)
 				msg := "set new value error"
 				err := errors.New(msg)
 				return result, err
@@ -230,7 +228,7 @@ func incr(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
 			return result, nil
 		}
 
-		//glog.Info(err)
+		slog.Error("failed to get value", "key", key, "error", err)
 		msg := "get key error"
 		err = errors.New(msg)
 		return result, err
@@ -260,10 +258,8 @@ func incr(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
 	}
 
 	if err := kvdb.db.Set([]byte(key), s, pebble.NoSync); err != nil {
-		//glog.Info(err)
-		msg := "set value error"
-		err := errors.New(msg)
-		return result, err
+		slog.Error("failed to set value", "key", key, "error", err)
+		return result, errors.New("set value error")
 	}
 
 	result = int64(x)
@@ -312,7 +308,7 @@ func incrby(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
 			}
 
 			if err := kvdb.db.Set([]byte(key), s, pebble.NoSync); err != nil {
-				//glog.Info(err)
+				slog.Error("failed to set value", "key", key, "error", err)
 				msg := "set new value error"
 				err := errors.New(msg)
 				return result, err
@@ -321,10 +317,8 @@ func incrby(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
 			return result, nil
 		}
 
-		//glog.Info(err)
-		msg := "get key error"
-		err = errors.New(msg)
-		return result, err
+		slog.Error("failed to get value", "key", key, "error", err)
+		return result, errors.New("get key error")
 	}
 
 	obj := &pb.Value{}
@@ -351,10 +345,8 @@ func incrby(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
 	}
 
 	if err := kvdb.db.Set([]byte(key), s, pebble.NoSync); err != nil {
-		//glog.Info(err)
-		msg := "set value error"
-		err := errors.New(msg)
-		return result, err
+		slog.Error("failed to set value", "key", key, "error", err)
+		return result, errors.New("set value error")
 	}
 
 	result = int64(x)
@@ -379,24 +371,18 @@ func del(bitdb *sync.Map, kvdb *pebbledb, args []string) error {
 		_, ok := v.(*base.KeyNode)
 		if !ok {
 			err := errors.New("item not key node")
-			//glog.Error(err)
-			//msg := err.Error()
-			fmt.Println("not key node")
+			slog.Error("item not key node", "key", key, "error", err)
 			return err
 		}
-		//node.ExpireAt = 1
-		//conn.WriteString("OK")
 		bitdb.Delete(key)
 		return nil
 	}
 
 	err := kvdb.delete(key, nil)
 	if err != nil {
-		fmt.Println(err)
-		//glog.Error(err)
+		slog.Error("failed to delete value", "key", key, "error", err)
 		return err
 	}
-	//conn.WriteString("OK")
 	return nil
 }
 
@@ -872,7 +858,7 @@ func hset(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
 		return 0, errors.New("ERR wrong number of arguments for 'hset' command")
 	}
 	key := args[1]
-	
+
 	lenKey := []byte(key + ":hlen")
 	var currentLen int64 = 0
 	if data, err := kvdb.lookup(lenKey); err == nil {
@@ -886,7 +872,7 @@ func hset(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
 		field := args[i]
 		value := args[i+1]
 		fieldKey := []byte(fmt.Sprintf("%s:h:%s", key, field))
-		
+
 		if _, err := kvdb.lookup(fieldKey); err == pebble.ErrNotFound {
 			addedCount++
 		}
@@ -911,7 +897,7 @@ func hget(bitdb *sync.Map, kvdb *pebbledb, args []string) (interface{}, error) {
 	key := args[1]
 	field := args[2]
 	fieldKey := []byte(fmt.Sprintf("%s:h:%s", key, field))
-	
+
 	val, err := kvdb.lookup(fieldKey)
 	if err == pebble.ErrNotFound {
 		return nil, nil
@@ -1712,7 +1698,7 @@ func zremrangebylex(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, erro
 	var toRemove []string
 	for iter.SeekGE(prefix); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
 		member := string(iter.Key()[len(prefix)+9:])
-		
+
 		// Lex comparison
 		if compareLex(member, minLex) >= 0 && compareLex(member, maxLex) <= 0 {
 			toRemove = append(toRemove, member)
@@ -2534,4 +2520,3 @@ func makeStreamEntryKey(key string, id StreamID) []byte {
 	binary.BigEndian.PutUint64(buf[len(key)+5+8:], id.Seq)
 	return buf
 }
-

@@ -12,9 +12,9 @@ import (
 
 	"github.com/RoaringBitmap/roaring/roaring64"
 	"github.com/cockroachdb/pebble"
-	"github.com/golang/glog"
 	"github.com/golang/protobuf/proto"
 	"github.com/tidwall/redcon"
+	"log/slog"
 
 	"hedis/internal/base"
 	"hedis/internal/connection"
@@ -645,7 +645,7 @@ func check(kvdb *pebble.DB, key string) (string, error) {
 	msg := ""
 	metaInfo, closer, err := kvdb.Get([]byte(key))
 	if err != nil {
-		glog.Info(err)
+		slog.Info("failed to get key", "key", key, "error", err)
 		//conn.WriteError("get key error")
 		//conn.WriteError("get key error")
 		msg = "get key error"
@@ -653,7 +653,7 @@ func check(kvdb *pebble.DB, key string) (string, error) {
 	}
 
 	if err := closer.Close(); err != nil {
-		glog.Info(err)
+		slog.Info("failed to close closer", "key", key, "error", err)
 		msg = "close error"
 		return msg, err
 	}

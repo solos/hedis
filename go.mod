@@ -6,7 +6,6 @@ require (
 	github.com/RoaringBitmap/roaring v1.9.4
 	github.com/cockroachdb/pebble v0.0.0-20210331181633-27fc006b8bfb
 	github.com/deckarep/golang-set v1.8.0
-	github.com/golang/glog v1.2.5
 	github.com/golang/protobuf v1.5.4
 	github.com/golang/snappy v1.0.0
 	github.com/lni/dragonboat/v3 v3.3.8

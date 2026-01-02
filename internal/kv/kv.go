@@ -3,12 +3,12 @@ package kv
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/cockroachdb/pebble"
-	"github.com/golang/glog"
 	"github.com/golang/protobuf/proto"
 	"github.com/golang/snappy"
 	"github.com/tidwall/redcon"
@@ -104,17 +104,10 @@ func Set(conn redcon.Conn, cmd redcon.Command) {
 
 	err = store.Set(index, key, s, pebble.NoSync)
 	if err != nil {
-		glog.Info(err)
+		slog.Info("failed to set value", "key", key, "error", err)
 		conn.WriteError("Set value error")
 		return
 	}
-	/*
-		if err := kvdb.Set([]byte(key), s, pebble.NoSync); err != nil {
-			glog.Info(err)
-			conn.WriteError("Set value error")
-			return
-		}
-	*/
 	conn.WriteString("OK")
 }
 
@@ -152,7 +145,7 @@ func Incr(conn redcon.Conn, cmd redcon.Command) {
 			}
 
 			if err := store.Set(index, key, s, pebble.NoSync); err != nil {
-				glog.Info(err)
+				slog.Info("failed to set value", "key", key, "error", err)
 				conn.WriteError("Set value error")
 				return
 			}
@@ -161,7 +154,7 @@ func Incr(conn redcon.Conn, cmd redcon.Command) {
 			return
 		}
 
-		glog.Info(err)
+		slog.Info("failed to get key", "key", key, "error", err)
 		conn.WriteError("get key error")
 		return
 	}
@@ -206,7 +199,7 @@ func Incr(conn redcon.Conn, cmd redcon.Command) {
 	}
 
 	if err := store.Set(index, key, s, pebble.NoSync); err != nil {
-		glog.Info(err)
+		slog.Info("failed to set value", "key", key, "error", err)
 		conn.WriteError("Set value error")
 		return
 	}
@@ -254,14 +247,14 @@ func IncrBy(conn redcon.Conn, cmd redcon.Command) {
 			}
 
 			if err := store.Set(index, key, s, pebble.NoSync); err != nil {
-				glog.Info(err)
+				slog.Info("failed to set value", "key", key, "error", err)
 				conn.WriteError("Set value error")
 				return
 			}
 			conn.WriteInt(int(amount))
 			return
 		}
-		glog.Info(err)
+		slog.Info("failed to get key", "key", key, "error", err)
 		conn.WriteError("get key error")
 		return
 	}
@@ -306,7 +299,7 @@ func IncrBy(conn redcon.Conn, cmd redcon.Command) {
 	}
 
 	if err := store.Set(index, key, s, pebble.NoSync); err != nil {
-		glog.Info(err)
+		slog.Info("failed to set value", "key", key, "error", err)
 		conn.WriteError("Set value error")
 		return
 	}
@@ -333,8 +326,7 @@ func Get(conn redcon.Conn, cmd redcon.Command) {
 
 	value, err := store.Get(index, key)
 	if err != nil {
-		//glog.Info(err)
-		fmt.Println(err)
+		slog.Error("failed to get value", "key", key, "error", err)
 		conn.WriteError("get key error")
 		return
 	}
@@ -347,7 +339,7 @@ func Get(conn redcon.Conn, cmd redcon.Command) {
 		if ts > obj.ExpireAt {
 			err = store.Delete(index, key, nil)
 			if err != nil {
-				glog.Error(err)
+				slog.Error("failed to delete expired key", "key", key, "error", err)
 				fmt.Println(err)
 			}
 			conn.WriteNull()
@@ -382,7 +374,7 @@ func Del(conn redcon.Conn, cmd redcon.Command) {
 		node, ok := v.(*base.KeyNode)
 		if !ok {
 			err := errors.New("item not key node")
-			glog.Error(err)
+			slog.Error("item not key node", "key", key, "error", err)
 			msg := err.Error()
 			conn.WriteError(msg)
 			return
@@ -396,7 +388,7 @@ func Del(conn redcon.Conn, cmd redcon.Command) {
 
 	err := store.Delete(index, key, nil)
 	if err != nil {
-		glog.Error(err)
+		slog.Error("failed to delete key", "key", key, "error", err)
 		msg := err.Error()
 		conn.WriteError(msg)
 		return
