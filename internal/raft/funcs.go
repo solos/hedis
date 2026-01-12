@@ -126,6 +126,43 @@ func Ping(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
 	conn.WriteString("PONG")
 }
 
+func Nodes(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	clusterID := uint64(128)
+	membership, err := nh.GetClusterMembership(clusterID)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+
+	leaderID, _, _ := nh.GetLeaderID(clusterID)
+
+	conn.WriteArray(len(membership.Nodes))
+	for nodeID, addr := range membership.Nodes {
+		role := "slave"
+		if nodeID == leaderID {
+			role = "master"
+		}
+		conn.WriteArray(3)
+		conn.WriteInt64(int64(nodeID))
+		conn.WriteString(addr)
+		conn.WriteString(role)
+	}
+}
+
+func Cluster(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	if len(cmd.Args) < 2 {
+		conn.WriteError("ERR wrong number of arguments for 'cluster' command")
+		return
+	}
+	subCommand := strings.ToLower(cmd.Args[1])
+	switch subCommand {
+	case "nodes":
+		Nodes(nh, conn, db, cmd)
+	default:
+		conn.WriteError(fmt.Sprintf("ERR unknown cluster subcommand '%s'", subCommand))
+	}
+}
+
 func Set(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
 
 	_, err := raftWrite(nh, cmd)

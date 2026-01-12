@@ -463,6 +463,8 @@ func init() {
 	commandRegistry["get"] = raft.Get
 	commandRegistry["keys"] = raft.Keys
 	commandRegistry["ping"] = raft.Ping
+	commandRegistry["nodes"] = raft.Nodes
+	commandRegistry["cluster"] = raft.Cluster
 	commandRegistry["lpush"] = raft.Lpush
 	commandRegistry["lpop"] = raft.Lpop
 	commandRegistry["rpush"] = raft.Rpush
@@ -572,7 +574,7 @@ func (s *service) Send(conn redcon.Conn, args []string, opts *SendOptions) {
 	cmdName := strings.ToLower(args[0])
 
 	// Key 预处理：添加 DB 前缀
-	if len(args) >= 2 && cmdName != "ping" {
+	if len(args) >= 2 && cmdName != "ping" && cmdName != "nodes" && cmdName != "cluster" {
 		args[1] = raft.GenKey(args[1], db)
 		// 特殊指令处理：bit相关指令可能涉及第二个Key
 		switch cmdName {
