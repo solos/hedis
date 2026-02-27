@@ -2,13 +2,13 @@ package raft
 
 import (
 	"bytes"
-	"io/ioutil"
 	"os"
 	"testing"
 	"time"
 
-	"github.com/RoaringBitmap/roaring/roaring64"
 	"hedis/internal/base"
+
+	"github.com/RoaringBitmap/roaring/roaring64"
 )
 
 func TestDiskKV_OpenAndSync(t *testing.T) {
@@ -33,7 +33,7 @@ func TestDiskKV_OpenAndSync(t *testing.T) {
 	rb.Add(100)
 	rb.Add(200)
 	ts := uint64(time.Now().UnixNano())
-	
+
 	dkv1.bitdb.Store(key, &base.KeyNode{
 		Key:       key,
 		KeyType:   "bitmap",
@@ -80,7 +80,7 @@ func TestDiskKV_Snapshot(t *testing.T) {
 	// 写入测试数据到 Pebble (通过直接模拟持久化)
 	// 这里简化测试，重点测试 SaveSnapshot -> RecoverFromSnapshot 链路
 	buf := new(bytes.Buffer)
-	
+
 	// 模拟保存快照
 	ctx, _ := dkv.PrepareSnapshot()
 	if err := dkv.SaveSnapshot(ctx, buf, nil); err != nil {

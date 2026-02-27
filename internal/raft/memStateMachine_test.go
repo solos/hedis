@@ -2,8 +2,9 @@ package raft
 
 import (
 	"bytes"
-	"testing"
+	"encoding/gob"
 	"reflect"
+	"testing"
 
 	dbsm "github.com/lni/dragonboat/v3/statemachine"
 )
@@ -14,7 +15,7 @@ func TestMemFSM_Snapshot(t *testing.T) {
 	fsm := f(1, 1).(*linearizableFSM)
 
 	// 写入模拟数据
-	fsm.data[0]["key1"] = Entry{Key: "key1", Val: "value1"}
+	fsm.data[0]["key1"] = "value1"
 	fsm.bitmap[0]["bit1"] = "some_bitmap_meta"
 
 	// 2. 保存快照到 Buffer
@@ -34,7 +35,7 @@ func TestMemFSM_Snapshot(t *testing.T) {
 		t.Errorf("Data mismatch after snapshot recovery. Got %v", fsmNew.data[0]["key1"])
 	}
 
-	if fsmNew.data[0]["key1"].(Entry).Val != "value1" {
+	if fsmNew.data[0]["key1"] != "value1" {
 		t.Errorf("Value mismatch, expected 'value1'")
 	}
 }
@@ -48,7 +49,9 @@ func TestMemFSM_Update(t *testing.T) {
 		DB:   0,
 		Args: []string{"set", "name", "hedis"},
 	}
-	data, _ := EncodeCommand(cmd)
+	var buf bytes.Buffer
+	gob.NewEncoder(&buf).Encode(cmd)
+	data := buf.Bytes()
 
 	entries := []dbsm.Entry{
 		{Index: 1, Cmd: data},
@@ -67,7 +70,7 @@ func TestMemFSM_Update(t *testing.T) {
 	// 验证查找
 	res, _ := fsm.Lookup(RedisCommand{DB: 0, Args: []string{"get", "name"}})
 	resp := res.(RedisResponse)
-	if resp.Response.(Entry).Val != "hedis" {
+	if resp.Response.(string) != "hedis" {
 		t.Errorf("Lookup failed to return correct value")
 	}
 }

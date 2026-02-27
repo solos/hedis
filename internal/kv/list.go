@@ -323,7 +323,7 @@ func RPop(index int, conn redcon.Conn, cmd redcon.Command) {
 
 	v, ok := store.Load(index, key)
 	if !ok {
-		slog.Error("failed to load value", "key", key, "error", err)
+		slog.Error("failed to load value", "key", key)
 		conn.WriteNull()
 		return
 	}

@@ -128,7 +128,7 @@ func Ping(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
 
 func Nodes(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
 	clusterID := uint64(128)
-	membership, err := nh.GetClusterMembership(clusterID)
+	membership, err := nh.GetClusterMembership(context.Background(), clusterID)
 	if err != nil {
 		conn.WriteError(err.Error())
 		return

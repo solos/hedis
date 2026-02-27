@@ -20,6 +20,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/RoaringBitmap/roaring/roaring64"
 	"github.com/cockroachdb/pebble"
 	"github.com/golang/protobuf/proto"
 	sm "github.com/lni/dragonboat/v3/statemachine"
@@ -616,6 +617,35 @@ func (d *DiskKV) Open(stopc <-chan struct{}) (uint64, error) {
 		panic(err)
 	}
 	d.lastApplied = appliedIndex
+
+	// 恢复 bitdb
+	iter := db.db.NewIter(db.ro)
+	defer iter.Close()
+	for iter.First(); iter.Valid(); iter.Next() {
+		key := string(iter.Key())
+		if key == appliedIndexKey {
+			continue
+		}
+
+		val := &pb.Value{}
+		if err := proto.Unmarshal(iter.Value(), val); err != nil {
+			continue
+		}
+
+		if val.Type == pb.KeyType_Bitmap {
+			rb := roaring64.New()
+			if _, err := rb.ReadFrom(bytes.NewReader(val.Value)); err == nil {
+				d.bitdb.Store(key, &base.KeyNode{
+					Key:       key,
+					KeyType:   "bitmap",
+					Bitmap:    rb,
+					UpdatedAt: val.ExpireAt, // 假设 ExpireAt 存储了 UpdatedAt
+					SyncedAt:  val.ExpireAt,
+				})
+			}
+		}
+	}
+
 	return appliedIndex, nil
 }
 
@@ -732,7 +762,9 @@ func (d *DiskKV) Sync() error {
 	})
 
 	option := &pebble.WriteOptions{Sync: true}
-	wb.LogData(nil, option) //sync
+	if err := db.db.Apply(wb, option); err != nil {
+		return err
+	}
 	defer wb.Close()
 	return nil
 }
