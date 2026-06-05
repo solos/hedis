@@ -1,3 +1,5 @@
+//go:build legacy
+
 package funcs
 
 import (
@@ -149,8 +151,8 @@ func SelectDB(conn redcon.Conn, cmd redcon.Command) {
 		return
 	}
 
-	if db > 256 {
-		conn.WriteError("ERR wrong index of arguments for '" + string(cmd.Args[0]) + "' command")
+	if db < 0 || db >= 16 {
+		conn.WriteError("ERR DB index is out of range")
 		return
 	}
 	ctx := conn.Context()
@@ -175,10 +177,14 @@ func Set(conn redcon.Conn, cmd redcon.Command, m *sync.Map, em *sync.Map) {
 	key := string(cmd.Args[1])
 	value := string(cmd.Args[2])
 	if len(cmd.Args) == 5 {
+		if !strings.EqualFold(string(cmd.Args[3]), "EX") {
+			conn.WriteError("ERR syntax error")
+			return
+		}
 		expire := string(cmd.Args[4]) // expire time seconds
 		expireTs, err := strconv.ParseInt(expire, 10, 64)
 		if err != nil {
-			conn.WriteError("ERR wrong expire time  argument for '" + string(cmd.Args[0]) + "' command")
+			conn.WriteError("ERR value is not an integer or out of range")
 			return
 		}
 		ts := time.Now().UnixNano()

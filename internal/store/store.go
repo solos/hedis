@@ -1,33 +1,38 @@
+//go:build legacy
+
+// Package store is the pre-Raft local Pebble layer. Build with -tags legacy; not used by cmd/main.
 package store
 
 import (
-"bytes"
-"fmt"
-"log/slog"
-"runtime"
-"sync"
-"time"
+	"bytes"
+	"fmt"
+	"log/slog"
+	"runtime"
+	"sync"
+	"time"
 
-"github.com/RoaringBitmap/roaring/roaring64"
-"github.com/cockroachdb/pebble"
-"github.com/golang/protobuf/proto"
-"github.com/golang/snappy"
+	"github.com/RoaringBitmap/roaring/roaring64"
+	"github.com/cockroachdb/pebble"
+	"github.com/golang/protobuf/proto"
+	"github.com/golang/snappy"
 
-"hedis/internal/base"
-pb "hedis/internal/proto/types"
+	"hedis/internal/base"
+	pb "hedis/internal/proto/types"
 )
 
 const DBSIZE = 16
 
-var maps []*sync.Map
-var kvdbs []*pebble.DB
-var bitdbs []*pebble.DB
-var listdbs []*pebble.DB
+var (
+	maps    []*sync.Map
+	kvdbs   []*pebble.DB
+	bitdbs  []*pebble.DB
+	listdbs []*pebble.DB
 
-func init() {
+	storeOnce sync.Once
+	storeErr  error
+)
 
-	fmt.Println("init store")
-
+func openStore() error {
 	maps = make([]*sync.Map, DBSIZE)
 	kvdbs = make([]*pebble.DB, DBSIZE)
 	bitdbs = make([]*pebble.DB, DBSIZE)
@@ -40,48 +45,54 @@ func init() {
 		MaxConcurrentCompactions: runtime.NumCPU(),
 		DisableWAL:               false,
 	}
-	i := 0
-	for i < DBSIZE {
+	for i := 0; i < DBSIZE; i++ {
 		var mp sync.Map
 		maps[i] = &mp
+
 		path := fmt.Sprintf("db/%d", i)
 		db, err := pebble.Open(path, dbOptions)
 		if err != nil {
-			fmt.Println(err)
 			slog.Info("failed to open db", "path", path, "error", err)
+			return err
 		}
 		kvdbs[i] = db
-		i += 1
-	}
 
-	i = 0
-	for i < DBSIZE {
-		path := fmt.Sprintf("listdb/%d", i)
-		db, err := pebble.Open(path, dbOptions)
+		listPath := fmt.Sprintf("listdb/%d", i)
+		listDB, err := pebble.Open(listPath, dbOptions)
 		if err != nil {
-			fmt.Println(err)
-			slog.Info("failed to open listdb", "path", path, "error", err)
+			slog.Info("failed to open listdb", "path", listPath, "error", err)
+			return err
 		}
-		listdbs[i] = db
-		i += 1
-	}
+		listdbs[i] = listDB
 
-	i = 0
-	for i < DBSIZE {
-		path := fmt.Sprintf("bitdb/%d", i)
-		db, err := pebble.Open(path, dbOptions)
+		bitPath := fmt.Sprintf("bitdb/%d", i)
+		bitDB, err := pebble.Open(bitPath, dbOptions)
 		if err != nil {
-			fmt.Println(err)
-			slog.Info("failed to open bitdb", "path", path, "error", err)
+			slog.Info("failed to open bitdb", "path", bitPath, "error", err)
+			return err
 		}
-		bitdbs[i] = db
-		i += 1
+		bitdbs[i] = bitDB
 	}
-
+	return nil
 }
 
-func Init() {
-	loadStore(maps, bitdbs)
+func ensureStore() error {
+	storeOnce.Do(func() {
+		storeErr = openStore()
+	})
+	return storeErr
+}
+
+func validIndex(index int) bool {
+	return index >= 0 && index < DBSIZE
+}
+
+// Init opens legacy Pebble stores and loads bitmap metadata. Not used by the Raft main path.
+func Init() error {
+	if err := ensureStore(); err != nil {
+		return err
+	}
+	return loadStore(maps, bitdbs)
 }
 
 func loadStore(maps []*sync.Map, bitdbs []*pebble.DB) error {
@@ -158,7 +169,9 @@ func loadStore(maps []*sync.Map, bitdbs []*pebble.DB) error {
 }
 
 func Close() {
-
+	if err := ensureStore(); err != nil {
+		return
+	}
 	i := 0
 	for i < DBSIZE {
 		syncDB(i)
@@ -169,6 +182,12 @@ func Close() {
 }
 
 func Sync(index int) {
+	if !validIndex(index) {
+		return
+	}
+	if err := ensureStore(); err != nil {
+		return
+	}
 	syncDB(index)
 }
 
@@ -178,6 +197,9 @@ func syncDB(index int) {
 }
 
 func Flush() {
+	if err := ensureStore(); err != nil {
+		return
+	}
 	i := 0
 	for i < DBSIZE {
 		syncDB(i)
@@ -186,17 +208,38 @@ func Flush() {
 }
 
 func Load(index int, key string) (interface{}, bool) {
+	if !validIndex(index) {
+		return nil, false
+	}
+	if err := ensureStore(); err != nil {
+		return nil, false
+	}
 	m := maps[index]
 	v, ok := m.Load(key)
 	return v, ok
 }
 
 func Store(index int, key string, value interface{}) {
+	if !validIndex(index) {
+		return
+	}
+	if err := ensureStore(); err != nil {
+		return
+	}
 	m := maps[index]
 	m.Store(key, value)
 }
 
 func Get(index int, key string) ([]byte, error) {
+	if !validIndex(index) {
+		return nil, fmt.Errorf("store: db index %d out of range", index)
+	}
+	if err := ensureStore(); err != nil {
+		return nil, err
+	}
+	if kvdbs[index] == nil {
+		return nil, fmt.Errorf("store: kv db %d not open", index)
+	}
 	db := kvdbs[index]
 
 	value, closer, err := db.Get([]byte(key))
@@ -213,6 +256,12 @@ func Get(index int, key string) ([]byte, error) {
 }
 
 func Delete(index int, key string, option *pebble.WriteOptions) error {
+	if !validIndex(index) {
+		return fmt.Errorf("store: db index %d out of range", index)
+	}
+	if err := ensureStore(); err != nil {
+		return err
+	}
 	db := kvdbs[index]
 	if err := db.Delete([]byte(key), option); err != nil {
 		return err
@@ -221,6 +270,12 @@ func Delete(index int, key string, option *pebble.WriteOptions) error {
 }
 
 func Set(index int, key string, value []byte, option *pebble.WriteOptions) error {
+	if !validIndex(index) {
+		return fmt.Errorf("store: db index %d out of range", index)
+	}
+	if err := ensureStore(); err != nil {
+		return err
+	}
 	db := kvdbs[index]
 	if err := db.Set([]byte(key), value, option); err != nil {
 		slog.Info("failed to set value", "key", key, "error", err)
@@ -230,6 +285,12 @@ func Set(index int, key string, value []byte, option *pebble.WriteOptions) error
 }
 
 func BitdbSet(index int, key string, value []byte, option *pebble.WriteOptions) error {
+	if !validIndex(index) {
+		return fmt.Errorf("store: db index %d out of range", index)
+	}
+	if err := ensureStore(); err != nil {
+		return err
+	}
 	db := bitdbs[index]
 	if err := db.Set([]byte(key), value, option); err != nil {
 		slog.Info("failed to set bitdb value", "key", key, "error", err)
@@ -239,6 +300,9 @@ func BitdbSet(index int, key string, value []byte, option *pebble.WriteOptions) 
 }
 
 func BitmapSync() {
+	if err := ensureStore(); err != nil {
+		return
+	}
 	for i := range maps {
 		bt := maps[i]
 

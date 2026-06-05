@@ -29,14 +29,114 @@ import (
 	pb "hedis/internal/proto/types"
 )
 
+func encodeBitmapTimestamps(updatedAt, syncedAt uint64) []byte {
+	b := make([]byte, 16)
+	binary.LittleEndian.PutUint64(b[0:8], updatedAt)
+	binary.LittleEndian.PutUint64(b[8:16], syncedAt)
+	return b
+}
+
+func decodeBitmapTimestamps(b []byte) (updatedAt, syncedAt uint64) {
+	if len(b) >= 16 {
+		updatedAt = binary.LittleEndian.Uint64(b[0:8])
+		syncedAt = binary.LittleEndian.Uint64(b[8:16])
+	}
+	return
+}
+
 const (
 	appliedIndexKey    string = "disk_kv_applied_index"
+	snapshotMagic      string = "HEDISKV1"
 	testDBDirName      string = "data"
 	currentDBFilename  string = "current"
 	updatingDBFilename string = "current.updating"
 	ResultCodeSuccess  uint64 = 0
 	ResultCodeFailure  uint64 = 1
 )
+
+// rawPebbleMarker tags snapshot entries whose Value is stored verbatim in Pebble
+// (hash/list/zset/stream subkeys and other non-protobuf values).
+var rawPebbleMarker = []byte("hedis_raw")
+
+func rawPebbleSnapshotEntry(key string, value []byte) *pb.Value {
+	return &pb.Value{
+		Key:        key,
+		Value:      append([]byte(nil), value...),
+		RightValue: rawPebbleMarker,
+	}
+}
+
+func isRawPebbleSnapshotEntry(v *pb.Value) bool {
+	return bytes.Equal(v.RightValue, rawPebbleMarker)
+}
+
+func bitmapToValue(keyName string, node *base.KeyNode) (*pb.Value, error) {
+	node.Lock.RLock()
+	defer node.Lock.RUnlock()
+	buf := new(bytes.Buffer)
+	if _, err := node.Bitmap.WriteTo(buf); err != nil {
+		return nil, err
+	}
+	return &pb.Value{
+		Key:       keyName,
+		Type:      pb.KeyType_Bitmap,
+		Value:     buf.Bytes(),
+		ExpireAt:  0,
+		LeftValue: encodeBitmapTimestamps(node.UpdatedAt, node.SyncedAt),
+	}, nil
+}
+
+func restoreBitmaps(bitdb *sync.Map, db *pebbledb) error {
+	iter := db.db.NewIter(db.ro)
+	defer iter.Close()
+	for iter.First(); iter.Valid(); iter.Next() {
+		key := string(iter.Key())
+		if key == appliedIndexKey {
+			continue
+		}
+		val := &pb.Value{}
+		if err := proto.Unmarshal(iter.Value(), val); err != nil {
+			continue
+		}
+		if val.Type != pb.KeyType_Bitmap {
+			continue
+		}
+		rb := roaring64.New()
+		if _, err := rb.ReadFrom(bytes.NewReader(val.Value)); err != nil {
+			continue
+		}
+		updatedAt, syncedAt := decodeBitmapTimestamps(val.LeftValue)
+		if updatedAt == 0 {
+			updatedAt = uint64(time.Now().UnixNano())
+		}
+		if syncedAt == 0 {
+			syncedAt = updatedAt
+		}
+		bitdb.Store(key, &base.KeyNode{
+			Key:       key,
+			KeyType:   "bitmap",
+			Bitmap:    rb,
+			UpdatedAt: updatedAt,
+			SyncedAt:  syncedAt,
+		})
+	}
+	return nil
+}
+
+func readSnapshotCount(r io.Reader) (uint64, error) {
+	header := make([]byte, 8)
+	if _, err := io.ReadFull(r, header); err != nil {
+		return 0, err
+	}
+	if string(header) == snapshotMagic {
+		countBuf := make([]byte, 8)
+		if _, err := io.ReadFull(r, countBuf); err != nil {
+			return 0, err
+		}
+		return binary.LittleEndian.Uint64(countBuf), nil
+	}
+	return binary.LittleEndian.Uint64(header), nil
+}
 
 // Note: this is an example demonstrating how to use the on disk state machine
 // feature in Dragonboat. it assumes the underlying db only supports Get, Put
@@ -54,6 +154,9 @@ type RedisResponse struct {
 	Error    error
 	Array    []int64
 	Response interface{}
+	// Expired is set by read handlers when a key exists but TTL has elapsed.
+	// Clients should issue a Raft write (e.g. DEL) to purge it.
+	Expired bool
 }
 
 func syncDir(dir string) (err error) {
@@ -270,6 +373,16 @@ func init() {
 	// 注册读处理器
 	readHandlers["get"] = handleKVReadCommand
 	readHandlers["keys"] = handleKeysCommand
+	readHandlers["ttl"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := ttl(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["pttl"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := pttl(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
 	readHandlers["lrange"] = func(d *DiskKV, args []string) (RedisResponse, error) {
 		db := (*pebbledb)(atomic.LoadPointer(&d.db))
 		res, err := lrange(d.bitdb, db, args)
@@ -412,21 +525,8 @@ func init() {
 	}
 	readHandlers["hmget"] = func(d *DiskKV, args []string) (RedisResponse, error) {
 		db := (*pebbledb)(atomic.LoadPointer(&d.db))
-		if len(args) < 3 {
-			return RedisResponse{}, errors.New("ERR wrong number of arguments for 'hmget' command")
-		}
-		key := args[1]
-		fields := args[2:]
-		var results []string
-		for _, f := range fields {
-			val, _ := hget(d.bitdb, db, []string{"hget", key, f})
-			if val == nil {
-				results = append(results, "") // Redis returns nil for missing fields, we'll use empty string for now or handle in funcs.go
-			} else {
-				results = append(results, val.(string))
-			}
-		}
-		return RedisResponse{Response: results}, nil
+		res, err := hmget(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
 	}
 	readHandlers["getbit"] = func(d *DiskKV, args []string) (RedisResponse, error) {
 		return handleBitReadCommand(d.bitdb, args)
@@ -466,6 +566,8 @@ func init() {
 	writeHandlers["set"] = handleKVWriteCommand
 	writeHandlers["mset"] = handleKVWriteCommand
 	writeHandlers["del"] = handleKVWriteCommand
+	writeHandlers["expire"] = handleKVWriteCommand
+	writeHandlers["persist"] = handleKVWriteCommand
 	writeHandlers["incr"] = handleKVWriteCommand
 	writeHandlers["incrby"] = handleKVWriteCommand
 	writeHandlers["lpush"] = handleKVWriteCommand
@@ -480,6 +582,7 @@ func init() {
 	writeHandlers["sunionstore"] = handleKVWriteCommand
 	writeHandlers["spop"] = handleKVWriteCommand
 	writeHandlers["hset"] = handleKVWriteCommand
+	writeHandlers["hmset"] = handleKVWriteCommand
 	writeHandlers["hdel"] = handleKVWriteCommand
 	writeHandlers["hincrby"] = handleKVWriteCommand
 	writeHandlers["hincrbyfloat"] = handleKVWriteCommand
@@ -496,12 +599,32 @@ func init() {
 	writeHandlers["zpopmax"] = handleKVWriteCommand
 	writeHandlers["xadd"] = handleKVWriteCommand
 	writeHandlers["setbit"] = func(bitdb *sync.Map, db *pebbledb, args []string) (RedisResponse, error) {
-		err := handleBitWriteCommand(bitdb, args)
-		return RedisResponse{}, err
+		prev, err := setbit(bitdb, args)
+		return RedisResponse{Response: int64(prev)}, err
 	}
 	writeHandlers["setbits"] = func(bitdb *sync.Map, db *pebbledb, args []string) (RedisResponse, error) {
 		err := handleBitWriteCommand(bitdb, args)
 		return RedisResponse{}, err
+	}
+	writeHandlers["delexpired"] = func(bitdb *sync.Map, db *pebbledb, args []string) (RedisResponse, error) {
+		if len(args) != 2 {
+			return RedisResponse{}, errors.New("ERR wrong number of arguments for 'delexpired' command")
+		}
+		deleted, err := deleteExpiredStringKey(bitdb, db, args[1])
+		if err != nil {
+			return RedisResponse{}, err
+		}
+		if deleted {
+			return RedisResponse{Response: int64(1)}, nil
+		}
+		return RedisResponse{Response: int64(0)}, nil
+	}
+	writeHandlers["_purgeexpired"] = func(bitdb *sync.Map, db *pebbledb, args []string) (RedisResponse, error) {
+		count, err := purgeExpiredKeys(bitdb, db)
+		if err != nil {
+			return RedisResponse{}, err
+		}
+		return RedisResponse{Response: count}, nil
 	}
 }
 
@@ -519,10 +642,9 @@ func cleanupNodeDataDir(dir string) error {
 		if !fi.IsDir() {
 			continue
 		}
-		fmt.Printf("dbdir %s, fi.name %s, dir %s\n", dbdir, fi.Name(), dir)
 		toDelete := filepath.Join(dir, fi.Name())
 		if toDelete != dbdir {
-			fmt.Printf("removing %s\n", toDelete)
+			slog.Debug("removing old db directory", "path", toDelete)
 			if err := os.RemoveAll(toDelete); err != nil {
 				return err
 			}
@@ -618,32 +740,8 @@ func (d *DiskKV) Open(stopc <-chan struct{}) (uint64, error) {
 	}
 	d.lastApplied = appliedIndex
 
-	// 恢复 bitdb
-	iter := db.db.NewIter(db.ro)
-	defer iter.Close()
-	for iter.First(); iter.Valid(); iter.Next() {
-		key := string(iter.Key())
-		if key == appliedIndexKey {
-			continue
-		}
-
-		val := &pb.Value{}
-		if err := proto.Unmarshal(iter.Value(), val); err != nil {
-			continue
-		}
-
-		if val.Type == pb.KeyType_Bitmap {
-			rb := roaring64.New()
-			if _, err := rb.ReadFrom(bytes.NewReader(val.Value)); err == nil {
-				d.bitdb.Store(key, &base.KeyNode{
-					Key:       key,
-					KeyType:   "bitmap",
-					Bitmap:    rb,
-					UpdatedAt: val.ExpireAt, // 假设 ExpireAt 存储了 UpdatedAt
-					SyncedAt:  val.ExpireAt,
-				})
-			}
-		}
+	if err := restoreBitmaps(d.bitdb, db); err != nil {
+		return 0, err
 	}
 
 	return appliedIndex, nil
@@ -664,6 +762,11 @@ func (d *DiskKV) Update(ents []sm.Entry) ([]sm.Entry, error) {
 		if handler, ok := writeHandlers[cmdName]; ok {
 			resp, err := handler(d.bitdb, db, cmd.Args)
 			if err == nil {
+				if cmdName == "zadd" || cmdName == "zincrby" {
+					if len(cmd.Args) >= 2 {
+						NotifyBZPopWaiters(cmd.Args[1])
+					}
+				}
 				result.Value = uint64(ResultCodeSuccess)
 				if resp.Response != nil {
 					switch v := resp.Response.(type) {
@@ -684,7 +787,11 @@ func (d *DiskKV) Update(ents []sm.Entry) ([]sm.Entry, error) {
 						result.Data = b
 					}
 				}
+			} else {
+				result.Data = []byte(err.Error())
 			}
+		} else {
+			result.Data = []byte(fmt.Sprintf("ERR unknown write command '%s'", cmdName))
 		}
 
 		ents[i].Result = result
@@ -702,8 +809,6 @@ func (d *DiskKV) Update(ents []sm.Entry) ([]sm.Entry, error) {
 // method in this example already does that every time when it is invoked, the
 // Sync method here is a NoOP.
 func (d *DiskKV) Sync() error {
-	fmt.Println("sync")
-
 	db := (*pebbledb)(atomic.LoadPointer(&d.db))
 	wb := db.db.NewBatch()
 
@@ -727,17 +832,18 @@ func (d *DiskKV) Sync() error {
 			}
 
 			buf := new(bytes.Buffer)
-			//v.Lock.RLock()
+			v.Lock.RLock()
 			bit := v.Bitmap
 			bit.WriteTo(buf)
-			//v.Lock.RUnlock()
+			v.Lock.RUnlock()
 
 			data := buf.Bytes()
 			obj := &pb.Value{
-				Key:      keyName,
-				Type:     pb.KeyType_Bitmap,
-				Value:    []byte(data),
-				ExpireAt: uint64(0),
+				Key:       keyName,
+				Type:      pb.KeyType_Bitmap,
+				Value:     []byte(data),
+				ExpireAt:  uint64(0),
+				LeftValue: encodeBitmapTimestamps(v.UpdatedAt, v.UpdatedAt),
 			}
 
 			s, err := proto.Marshal(obj)
@@ -752,9 +858,9 @@ func (d *DiskKV) Sync() error {
 				return false
 			}
 
-			//v.Lock.Lock()
+			v.Lock.Lock()
 			v.SyncedAt = updated
-			//v.Lock.Unlock()
+			v.Lock.Unlock()
 			return true
 		default:
 		}
@@ -797,26 +903,64 @@ func iteratorIsValid(iter *pebble.Iterator) bool {
 	return iter.Valid()
 }
 
-// saveToWriter saves all existing key-value pairs to the provided writer.
-// As an example, we use the most straight forward way to implement this.
+// saveToWriter saves Pebble state plus in-memory bitmaps to the snapshot stream.
+// Bitmap entries in bitdb override any stale bitmap copies in Pebble.
 func (d *DiskKV) saveToWriter(db *pebbledb,
 	ss *pebble.Snapshot, w io.Writer) error {
 	iter := ss.NewIter(db.ro)
 	defer iter.Close()
 
-	values := make([]*pb.Value, 0)
+	entries := make(map[string]*pb.Value)
 	for iter.First(); iteratorIsValid(iter); iter.Next() {
-		kv := &pb.Value{}
-		if err := proto.Unmarshal(iter.Value(), kv); err != nil {
-			//panic(err)
+		key := string(iter.Key())
+		if key == appliedIndexKey {
+			entries[key] = &pb.Value{
+				Key:   key,
+				Value: append([]byte(nil), iter.Value()...),
+			}
 			continue
 		}
-		kv.Key = string(iter.Key())
+		kv := &pb.Value{}
+		if err := proto.Unmarshal(iter.Value(), kv); err != nil {
+			entries[key] = rawPebbleSnapshotEntry(key, iter.Value())
+			continue
+		}
+		kv.Key = key
+		if kv.Type == pb.KeyType_Bitmap {
+			continue
+		}
+		entries[key] = kv
+	}
+
+	var bitmapErr error
+	d.bitdb.Range(func(key, value interface{}) bool {
+		keyName, _ := key.(string)
+		node, ok := value.(*base.KeyNode)
+		if !ok || node.KeyType != "bitmap" {
+			return true
+		}
+		val, err := bitmapToValue(keyName, node)
+		if err != nil {
+			bitmapErr = err
+			return false
+		}
+		entries[keyName] = val
+		return true
+	})
+	if bitmapErr != nil {
+		return bitmapErr
+	}
+
+	values := make([]*pb.Value, 0, len(entries))
+	for _, kv := range entries {
 		values = append(values, kv)
 	}
-	count := uint64(len(values))
+
 	sz := make([]byte, 8)
-	binary.LittleEndian.PutUint64(sz, count)
+	if _, err := w.Write([]byte(snapshotMagic)); err != nil {
+		return err
+	}
+	binary.LittleEndian.PutUint64(sz, uint64(len(values)))
 	if _, err := w.Write(sz); err != nil {
 		return err
 	}
@@ -862,7 +1006,7 @@ func (d *DiskKV) SaveSnapshot(ctx interface{},
 func (d *DiskKV) RecoverFromSnapshot(r io.Reader,
 	done <-chan struct{}) error {
 
-	fmt.Println("recover from snapshot")
+	slog.Info("recovering state machine from snapshot")
 	if d.closed {
 		panic("recover from snapshot called after Close()")
 	}
@@ -876,11 +1020,11 @@ func (d *DiskKV) RecoverFromSnapshot(r io.Reader,
 	if err != nil {
 		return err
 	}
-	sz := make([]byte, 8)
-	if _, err := io.ReadFull(r, sz); err != nil {
+	total, err := readSnapshotCount(r)
+	if err != nil {
 		return err
 	}
-	total := binary.LittleEndian.Uint64(sz)
+	sz := make([]byte, 8)
 	wb := db.db.NewBatch()
 	defer wb.Close()
 	for i := uint64(0); i < total; i++ {
@@ -897,7 +1041,27 @@ func (d *DiskKV) RecoverFromSnapshot(r io.Reader,
 		if err := proto.Unmarshal(data, dataKv); err != nil {
 			panic(err)
 		}
-		wb.Set([]byte(dataKv.Key), []byte(dataKv.Value), db.wo)
+		if dataKv.Key == appliedIndexKey {
+			if err := wb.Set([]byte(dataKv.Key), dataKv.Value, db.syncwo); err != nil {
+				return err
+			}
+			continue
+		}
+		if isRawPebbleSnapshotEntry(dataKv) {
+			if err := wb.Set([]byte(dataKv.Key), dataKv.Value, db.wo); err != nil {
+				return err
+			}
+			continue
+		}
+		pebbleKV := *dataKv
+		pebbleKV.Key = ""
+		stored, err := proto.Marshal(&pebbleKV)
+		if err != nil {
+			panic(err)
+		}
+		if err := wb.Set([]byte(dataKv.Key), stored, db.wo); err != nil {
+			return err
+		}
 	}
 	if err := db.db.Apply(wb, db.syncwo); err != nil {
 		return err
@@ -928,7 +1092,12 @@ func (d *DiskKV) RecoverFromSnapshot(r io.Reader,
 	if err := os.RemoveAll(oldDirName); err != nil {
 		return err
 	}
-	return syncDir(parent)
+	if err := syncDir(parent); err != nil {
+		return err
+	}
+
+	d.bitdb = &sync.Map{}
+	return restoreBitmaps(d.bitdb, db)
 }
 
 // Close closes the state machine.
@@ -953,6 +1122,12 @@ func (d *DiskKV) Lookup(query interface{}) (interface{}, error) {
 	}
 
 	cmdName := strings.ToLower(cmd.Args[0])
+	if cmdName == "scan" {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := scan(d.bitdb, db, cmd.Args, cmd.DB)
+		resp := RedisResponse{DB: cmd.DB, Response: res}
+		return resp, err
+	}
 	if handler, ok := readHandlers[cmdName]; ok {
 		resp, err := handler(d, cmd.Args)
 		resp.DB = cmd.DB
@@ -978,7 +1153,19 @@ func handleKVWriteCommand(bitdb *sync.Map, kvdb *pebbledb, args []string) (Redis
 	var err error
 	switch command {
 	case "set":
-		err = setkey(bitdb, kvdb, args)
+		var applied bool
+		applied, err = setkey(bitdb, kvdb, args)
+		if applied {
+			resp.Response = []byte("OK")
+		}
+	case "expire":
+		var val int64
+		val, err = expire(bitdb, kvdb, args)
+		resp.Response = val
+	case "persist":
+		var val int64
+		val, err = persist(bitdb, kvdb, args)
+		resp.Response = val
 	case "mset":
 		err = mset(bitdb, kvdb, args)
 	case "lpush":
@@ -1021,7 +1208,7 @@ func handleKVWriteCommand(bitdb *sync.Map, kvdb *pebbledb, args []string) (Redis
 		var val int64
 		val, err = sunionstore(bitdb, kvdb, args)
 		resp.Response = val
-	case "hset":
+	case "hset", "hmset":
 		var val int64
 		val, err = hset(bitdb, kvdb, args)
 		resp.Response = val
@@ -1090,7 +1277,9 @@ func handleKVWriteCommand(bitdb *sync.Map, kvdb *pebbledb, args []string) (Redis
 		val, err = spop(bitdb, kvdb, args)
 		resp.Response = val
 	case "del":
-		err = del(bitdb, kvdb, args)
+		var val int64
+		val, err = del(bitdb, kvdb, args)
+		resp.Response = val
 	case "incr":
 		var val int64
 		val, err = incr(bitdb, kvdb, args)
@@ -1200,7 +1389,7 @@ func handleBitWriteCommand(bitmap *sync.Map, args []string) error {
 	command := strings.ToLower(args[0])
 	switch command {
 	case "setbit":
-		err := setbit(bitmap, args)
+		_, err := setbit(bitmap, args)
 		return err
 	case "setbits":
 		key := args[1]

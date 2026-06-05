@@ -25,9 +25,7 @@ func raftRead(nh *dragonboat.NodeHost, cmd RedisCommand) (RedisResponse, error) 
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 
-	clusterId := uint64(128)
-
-	result, err := nh.SyncRead(ctx, clusterId, cmd)
+	result, err := nh.SyncRead(ctx, GetClusterID(), cmd)
 	cancel()
 
 	if err != nil {
@@ -55,8 +53,7 @@ func raftWrite(nh *dragonboat.NodeHost, cmd RedisCommand) (RedisResponse, error)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	clusterId := uint64(128)
-	session := nh.GetNoOPSession(clusterId)
+	session := nh.GetNoOPSession(GetClusterID())
 
 	result, err := nh.SyncPropose(ctx, session, data)
 	cancel()
@@ -76,7 +73,14 @@ func raftWrite(nh *dragonboat.NodeHost, cmd RedisCommand) (RedisResponse, error)
 		}
 		return resp, nil
 	} else {
-		return RedisResponse{}, err
+		msg := string(result.Data)
+		if msg == "" && err != nil {
+			msg = err.Error()
+		}
+		if msg == "" {
+			msg = "command failed"
+		}
+		return RedisResponse{}, errors.New(msg)
 	}
 }
 
@@ -94,11 +98,7 @@ func getbit(bitmap *sync.Map, args []string) (int, error) {
 
 	v, ok := bitmap.Load(key)
 	if !ok {
-		//todo
-		msg := fmt.Sprintf("key %s not exist", key)
-		//conn.WriteError(msg)
-		err := errors.New(msg)
-		return exist, err
+		return 0, nil
 	} else {
 		bt, ok := v.(*base.KeyNode)
 		if !ok {
@@ -108,10 +108,10 @@ func getbit(bitmap *sync.Map, args []string) (int, error) {
 			return exist, err
 		}
 
-		//bt.Lock.RLock()
+		bt.Lock.RLock()
 		rb := bt.Bitmap
 		ok = rb.Contains(number)
-		//bt.Lock.RUnlock()
+		bt.Lock.RUnlock()
 		if ok {
 			exist = 1
 		}
@@ -120,63 +120,59 @@ func getbit(bitmap *sync.Map, args []string) (int, error) {
 	return exist, err
 }
 
-func setbit(bm *sync.Map, args []string) error {
-	//key string, number uint64, status bool
+func setbit(bm *sync.Map, args []string) (int, error) {
+	if len(args) != 4 {
+		return 0, errors.New("ERR wrong number of arguments for '" + args[0] + "' command")
+	}
 
 	key := args[1]
-	bitIndex := string(args[2])
-	number, err := strconv.ParseUint(bitIndex, 10, 64)
+	number, err := strconv.ParseUint(args[2], 10, 64)
 	if err != nil {
-		//conn.WriteError("ERR wrong bit index")
-		//return
-		err = errors.New("ERR wrong bit index")
-		return err
+		return 0, errors.New("ERR wrong bit index")
 	}
 
-	state := string(args[3])
-	status := false
-	if state == "1" {
+	state := args[3]
+	var status bool
+	switch state {
+	case "1":
 		status = true
-	} else {
+	case "0":
 		status = false
+	default:
+		return 0, errors.New("ERR bit is not an integer or out of range")
 	}
 
+	previous := 0
 	v, ok := bm.Load(key)
 	if !ok {
-		if status {
-			rb := roaring64.New()
-			rb.Add(number)
-			ts := uint64(time.Now().UnixNano())
-			bt := base.KeyNode{Key: key, KeyType: bitmapType, ExpireAt: 0, Bitmap: rb, UpdatedAt: ts}
-			bm.Store(key, &bt)
-
-		} else {
-			rb := roaring64.New()
-			ts := uint64(time.Now().UnixNano())
-			bt := base.KeyNode{Key: key, KeyType: bitmapType, ExpireAt: 0, Bitmap: rb, UpdatedAt: ts}
-			bm.Store(key, &bt)
-		}
-	} else {
-
-		bt, ok := v.(*base.KeyNode)
-		if !ok {
-			msg := fmt.Sprintf("key %s not ok", key)
-			err := errors.New(msg)
-			return err
-		}
-
-		//bt.Lock.Lock()
-		rb := bt.Bitmap
+		rb := roaring64.New()
 		if status {
 			rb.Add(number)
-		} else {
-			rb.Remove(number)
 		}
 		ts := uint64(time.Now().UnixNano())
-		bt.UpdatedAt = ts
-		//bt.Lock.Unlock()
+		bt := base.KeyNode{Key: key, KeyType: bitmapType, ExpireAt: 0, Bitmap: rb, UpdatedAt: ts}
+		bm.Store(key, &bt)
+		return previous, nil
 	}
-	return nil
+
+	bt, ok := v.(*base.KeyNode)
+	if !ok {
+		return 0, errors.New(fmt.Sprintf("key %s not ok", key))
+	}
+
+	bt.Lock.Lock()
+	rb := bt.Bitmap
+	if rb.Contains(number) {
+		previous = 1
+	}
+	if status {
+		rb.Add(number)
+	} else {
+		rb.Remove(number)
+	}
+	bt.UpdatedAt = uint64(time.Now().UnixNano())
+	bt.Lock.Unlock()
+	return previous, nil
 }
 
 func setbits(bm *sync.Map, key string, status bool, numbers []uint64) error {
@@ -198,14 +194,14 @@ func setbits(bm *sync.Map, key string, status bool, numbers []uint64) error {
 				return err
 			}
 
-			//bt.Lock.Lock()
+			bt.Lock.Lock()
 			rb := bt.Bitmap
 			for _, number := range numbers {
 				rb.Remove(number)
 			}
 			ts := uint64(time.Now().UnixNano())
 			bt.UpdatedAt = ts
-			//bt.Lock.Unlock()
+			bt.Lock.Unlock()
 		}
 	} else {
 
@@ -225,13 +221,13 @@ func setbits(bm *sync.Map, key string, status bool, numbers []uint64) error {
 			}
 
 			rb := bt.Bitmap
-			//bt.Lock.Lock()
+			bt.Lock.Lock()
 			for _, number := range numbers {
 				rb.Add(number)
 			}
 			ts := uint64(time.Now().UnixNano())
 			bt.UpdatedAt = ts
-			//bt.Lock.Unlock()
+			bt.Lock.Unlock()
 		}
 	}
 	return nil
@@ -275,16 +271,15 @@ func getbits(bm *sync.Map, args []string) ([]int64, error) {
 
 	numbers, err := getIndexes(indexes)
 	if err != nil {
-		msg := fmt.Sprintf("key %s get indexes error %s", key, err.Error())
-		err := errors.New(msg)
-		return results, err
+		return results, errors.New("ERR wrong bit index")
 	}
 
 	v, ok := bm.Load(key)
 	if !ok {
-		msg := fmt.Sprintf("getbits: key %s not exist", key)
-		err := errors.New(msg)
-		return results, err
+		for range numbers {
+			results = append(results, 0)
+		}
+		return results, nil
 	} else {
 		bt, ok := v.(*base.KeyNode)
 		if !ok {
@@ -293,7 +288,7 @@ func getbits(bm *sync.Map, args []string) ([]int64, error) {
 			return results, err
 		}
 
-		//bt.Lock.RLock()
+		bt.Lock.RLock()
 		rb := bt.Bitmap
 		for _, number := range numbers {
 			exist := int64(0)
@@ -302,7 +297,7 @@ func getbits(bm *sync.Map, args []string) ([]int64, error) {
 			}
 			results = append(results, exist)
 		}
-		//bt.Lock.RUnlock()
+		bt.Lock.RUnlock()
 	}
 	return results, nil
 }
@@ -314,19 +309,18 @@ func bitofindexes(bm *sync.Map, args []string) ([]int64, error) {
 
 	indexes, err := getIndexes(numbers)
 	if err != nil {
-		msg := fmt.Sprintf("key %s not ok", key)
-		err = errors.New(msg)
-		results := []int64{}
-		return results, err
+		return nil, errors.New("ERR wrong bit index")
 	}
 
 	results := make([]int64, len(indexes))
+	for i := range results {
+		results[i] = -1
+	}
 
 	values := map[int64]int64{}
 
 	v, ok := bm.Load(key)
 	if !ok {
-		//msg := fmt.Sprintf("key %s not exist", key)
 		return results, nil
 	} else {
 
@@ -338,7 +332,7 @@ func bitofindexes(bm *sync.Map, args []string) ([]int64, error) {
 			return results, err
 		}
 
-		//bt.Lock.RLock()
+		bt.Lock.RLock()
 		rb := bt.Bitmap
 		indexRB := roaring64.BitmapOf(indexes...)
 
@@ -352,7 +346,7 @@ func bitofindexes(bm *sync.Map, args []string) ([]int64, error) {
 			}
 			index += 1
 		}
-		//bt.Lock.RUnlock()
+		bt.Lock.RUnlock()
 	}
 
 	for k, v := range indexes {
@@ -390,10 +384,10 @@ func bitindexof(bm *sync.Map, args []string) (int64, error) {
 		return result, err
 	}
 
-	//bt.Lock.RLock()
+	bt.Lock.RLock()
 	rb := bt.Bitmap
 	bindex := _bitindexof(rb, number)
-	//bt.Lock.RUnlock()
+	bt.Lock.RUnlock()
 	return bindex, nil
 }
 
@@ -435,39 +429,40 @@ func bitindexesof(bm *sync.Map, args []string) ([]int64, error) {
 
 	v, ok := bm.Load(key)
 	if !ok {
-		//msg := fmt.Sprintf("key %s not exist", key)
-		//conn.WriteError(msg)
+		for range numbers {
+			results = append(results, -1)
+		}
 		return results, nil
-	} else {
-		bt, ok := v.(*base.KeyNode)
-		if !ok {
-			msg := fmt.Sprintf("key %s is not key node", key)
-			err := errors.New(msg)
-			return results, err
-		}
-
-		//bt.Lock.RLock()
-		rb := bt.Bitmap
-		indexNumber := int64(1) //begin from 1
-		i := rb.Iterator()
-		for i.HasNext() {
-			v := i.Next()
-			if numberRB.Contains(uint64(v)) {
-				values[int64(v)] = indexNumber
-			}
-			indexNumber += 1
-		}
-
-		for _, v := range numbers {
-			number := int64(v)
-			if rank, ok := values[number]; ok {
-				results = append(results, rank)
-			} else {
-				results = append(results, -1)
-			}
-		}
-		//bt.Lock.RUnlock()
 	}
+
+	bt, ok := v.(*base.KeyNode)
+	if !ok {
+		msg := fmt.Sprintf("key %s is not key node", key)
+		err := errors.New(msg)
+		return results, err
+	}
+
+	bt.Lock.RLock()
+	rb := bt.Bitmap
+	indexNumber := int64(1) //begin from 1
+	i := rb.Iterator()
+	for i.HasNext() {
+		v := i.Next()
+		if numberRB.Contains(uint64(v)) {
+			values[int64(v)] = indexNumber
+		}
+		indexNumber += 1
+	}
+
+	for _, v := range numbers {
+		number := int64(v)
+		if rank, ok := values[number]; ok {
+			results = append(results, rank)
+		} else {
+			results = append(results, -1)
+		}
+	}
+	bt.Lock.RUnlock()
 	return results, nil
 }
 
@@ -510,13 +505,13 @@ func bitand(bm *sync.Map, args []string) ([]int64, error) {
 		return results, err
 	}
 
-	//bt.Lock.RLock()
-	//andBt.Lock.RLock()
+	bt.Lock.RLock()
+	andBt.Lock.RLock()
 	rb := bt.Bitmap
 	andRb := andBt.Bitmap
 	results = bitAnd(rb, andRb, count)
-	//bt.Lock.RUnlock()
-	//andBt.Lock.RUnlock()
+	bt.Lock.RUnlock()
+	andBt.Lock.RUnlock()
 
 	return results, nil
 }
@@ -565,13 +560,13 @@ func bitor(bm *sync.Map, args []string) ([]int64, error) {
 		return results, err
 	}
 
-	//bt.Lock.RLock()
+	bt.Lock.RLock()
+	orBt.Lock.RLock()
 	rb := bt.Bitmap
-	//orBt.Lock.RLock()
 	orRb := orBt.Bitmap
 	results = bitOr(rb, orRb, count)
-	//bt.Lock.RUnlock()
-	//orBt.Lock.RUnlock()
+	bt.Lock.RUnlock()
+	orBt.Lock.RUnlock()
 
 	return results, nil
 }
@@ -618,13 +613,13 @@ func bitnot(bm *sync.Map, args []string) ([]int64, error) {
 		return results, err
 	}
 
-	//bt.Lock.RLock()
-	//notBt.Lock.RLock()
+	bt.Lock.RLock()
+	notBt.Lock.RLock()
 	rb := bt.Bitmap
 	notRb := notBt.Bitmap
 	results = bitNot(rb, notRb, count)
-	//bt.Lock.RUnlock()
-	//notBt.Lock.RUnlock()
+	bt.Lock.RUnlock()
+	notBt.Lock.RUnlock()
 	return results, nil
 
 }
@@ -656,18 +651,18 @@ func bitseq(bm *sync.Map, args []string) ([]int64, error) {
 			return results, err
 		}
 
-		//bt.Lock.RLock()
+		bt.Lock.RLock()
 		rb := bt.Bitmap
 		length := int64(rb.GetCardinality())
-		//bt.Lock.RUnlock()
+		bt.Lock.RUnlock()
 
 		seqBitmap, err := GetSeqBitmap(sets, length)
 		if err != nil {
 			return results, nil
 		}
-		//bt.Lock.RLock()
+		bt.Lock.RLock()
 		results = GetSeqFromRB(rb, seqBitmap)
-		//bt.Lock.RUnlock()
+		bt.Lock.RUnlock()
 	}
 
 	return results, nil
@@ -896,7 +891,7 @@ func bitNot(rb *roaring64.Bitmap, notRb *roaring64.Bitmap, count int64) []int64 
 
 	results := []int64{}
 	if count == -1 {
-		length := newrb.GetCardinality()
+		length := nnrb.GetCardinality()
 		results = append(results, int64(length))
 		return results
 	}

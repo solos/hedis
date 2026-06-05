@@ -18,6 +18,7 @@ import (
 	sm "github.com/lni/dragonboat/v3/statemachine"
 	"github.com/tidwall/redcon"
 
+	"hedis/internal/auth"
 	raft "hedis/internal/raft"
 )
 
@@ -348,7 +349,7 @@ func (m *monitor) Send(msg Message) {
        if len(msg.Args) > 0 {
                // do not allow monitoring of certain system commands
                switch msg.Args[0] {
-               case "raft", "machine", "auth", "cluster":
+               case "raft", "machine", "auth", "cluster", "monitor", "delexpired", "_purgeexpired":
                        return
                }
        }
@@ -356,7 +357,10 @@ func (m *monitor) Send(msg Message) {
        m.obMu.Lock()
        defer m.obMu.Unlock()
        for o := range m.obs {
-               o.msgC <- msg
+               select {
+               case o.msgC <- msg:
+               default:
+               }
        }
 }
 
@@ -391,7 +395,38 @@ type CommandHandler func(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd 
 // 指令注册表
 var commandRegistry = make(map[string]CommandHandler)
 
+func normalizeNodeAddresses(addresses []string) ([]string, error) {
+	var out []string
+	for _, a := range addresses {
+		a = strings.TrimSpace(a)
+		if a != "" {
+			out = append(out, a)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("at least one non-empty node address is required")
+	}
+	return out, nil
+}
+
 func Init(nodeID uint64, clusterID uint64, join bool, addresses []string, redisAddr string) {
+	normalized, err := normalizeNodeAddresses(addresses)
+	if err != nil {
+		panic("Init: " + err.Error())
+	}
+	addresses = normalized
+
+	redisAddr = strings.TrimSpace(redisAddr)
+	if redisAddr == "" {
+		panic("Init: redis-addr is required")
+	}
+
+	if nodeID == 0 || nodeID > uint64(len(addresses)) {
+		panic(fmt.Sprintf("Init: nodeID %d out of range for %d addresses (valid: 1-%d)", nodeID, len(addresses), len(addresses)))
+	}
+
+	raft.SetClusterID(clusterID)
+
 	// 设置 Dragonboat 日志级别为 WARNING，减少调试日志输出
 	logger.GetLogger("raft").SetLevel(logger.WARNING)
 	logger.GetLogger("rsm").SetLevel(logger.WARNING)
@@ -433,6 +468,10 @@ func Init(nodeID uint64, clusterID uint64, join bool, addresses []string, redisA
 	}
 
 	s := newService(nh, "")
+	raft.CommandObserver = func(args []string, elapsed time.Duration, addr string) {
+		s.mon.Send(Message{Args: args, Elapsed: elapsed, Addr: addr})
+	}
+	raft.StartExpirePurger(nh, nodeID)
 
 	go func() {
 		fmt.Printf("Redis server starting on %s\n", redisAddr)
@@ -445,13 +484,17 @@ func Init(nodeID uint64, clusterID uint64, join bool, addresses []string, redisA
 				s.Send(conn, args, &SendOptions{})
 			},
 			func(conn redcon.Conn) bool {
+				conn.SetContext(map[string]interface{}{
+					"db":     uint32(0),
+					"authed": !auth.NeedAuth,
+				})
 				return true
 			},
 			func(conn redcon.Conn, err error) {
 			},
 		)
 		if err != nil {
-			fmt.Printf("Redis server error: %v\n", err)
+			panic(fmt.Sprintf("Redis server error: %v", err))
 		}
 	}()
 }
@@ -462,7 +505,13 @@ func init() {
 	commandRegistry["mset"] = raft.Mset
 	commandRegistry["get"] = raft.Get
 	commandRegistry["keys"] = raft.Keys
+	commandRegistry["scan"] = raft.Scan
+	commandRegistry["expire"] = raft.Expire
+	commandRegistry["ttl"] = raft.Ttl
+	commandRegistry["pttl"] = raft.Pttl
+	commandRegistry["persist"] = raft.Persist
 	commandRegistry["ping"] = raft.Ping
+	commandRegistry["select"] = raft.Select
 	commandRegistry["nodes"] = raft.Nodes
 	commandRegistry["cluster"] = raft.Cluster
 	commandRegistry["lpush"] = raft.Lpush
@@ -556,13 +605,34 @@ func newService(nh *dragonboat.NodeHost, auth string) *service {
 	return s
 }
 
+func connectionDB(conn redcon.Conn) int {
+	ct, ok := conn.Context().(map[string]interface{})
+	if !ok {
+		return 0
+	}
+	if d, ok := ct["db"].(uint32); ok {
+		return int(d)
+	}
+	return 0
+}
+
 func (s *service) Send(conn redcon.Conn, args []string, opts *SendOptions) {
 	if len(args) == 0 {
 		conn.WriteError(ErrWrongNumArgs.Error())
 		return
 	}
 
-	db := 0
+	start := time.Now()
+	addr := conn.RemoteAddr()
+	defer func() {
+		s.mon.Send(Message{
+			Args:    args,
+			Elapsed: time.Since(start),
+			Addr:    addr,
+		})
+	}()
+
+	db := connectionDB(conn)
 	if opts.Context != nil {
 		if ct, ok := opts.Context.(map[string]interface{}); ok {
 			if d, exists := ct["db"].(uint32); exists {
@@ -573,16 +643,24 @@ func (s *service) Send(conn redcon.Conn, args []string, opts *SendOptions) {
 
 	cmdName := strings.ToLower(args[0])
 
-	// Key 预处理：添加 DB 前缀
-	if len(args) >= 2 && cmdName != "ping" && cmdName != "nodes" && cmdName != "cluster" {
-		args[1] = raft.GenKey(args[1], db)
-		// 特殊指令处理：bit相关指令可能涉及第二个Key
-		switch cmdName {
-		case "bitand", "bitor", "bitnot":
-			if len(args) >= 3 {
-				args[2] = raft.GenKey(args[2], db)
-			}
-		}
+	if cmdName == "auth" {
+		auth.HandleAuth(conn, args)
+		return
+	}
+	if auth.NeedAuth && cmdName != "ping" && !auth.IsAuthed(conn) {
+		conn.WriteError("NOAUTH Authentication required.")
+		return
+	}
+
+	if cmdName == "monitor" {
+		s.runMonitor(conn, db)
+		return
+	}
+
+	switch cmdName {
+	case "ping", "auth", "select", "nodes", "cluster", "scan":
+	default:
+		raft.PrefixCommandKeys(cmdName, args, db)
 	}
 
 	// 从注册表查找处理函数
@@ -594,6 +672,20 @@ func (s *service) Send(conn redcon.Conn, args []string, opts *SendOptions) {
 }
 
 // ... (省略后续 Auth, Opened, Closed 等函数，保持不变) ...
+
+func (s *service) runMonitor(conn redcon.Conn, db int) {
+	conn.WriteString("OK")
+	obs := s.mon.NewObserver()
+	defer obs.Stop()
+	for msg := range obs.C() {
+		ts := float64(time.Now().UnixNano()) / 1e9
+		line := fmt.Sprintf("%.6f [%d %s]", ts, db, msg.Addr)
+		for _, arg := range msg.Args {
+			line += fmt.Sprintf(" %q", arg)
+		}
+		conn.WriteString(line)
+	}
+}
 
 func (s *service) Log() Logger { return nil }
 func (s *service) Monitor() Monitor { return s.mon }

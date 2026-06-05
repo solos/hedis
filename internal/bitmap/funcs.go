@@ -1,3 +1,5 @@
+//go:build legacy
+
 package bitmap
 
 import (
@@ -588,7 +590,7 @@ func bitNot(rb *roaring64.Bitmap, notRb *roaring64.Bitmap, count int64) []int64 
 
 	results := []int64{}
 	if count == -1 {
-		length := newrb.GetCardinality()
+		length := nnrb.GetCardinality()
 		results = append(results, int64(length))
 		return results
 	}

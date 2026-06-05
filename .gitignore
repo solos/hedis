@@ -5,3 +5,13 @@ vendor
 hedis
 data/
 meta
+db/
+listdb/
+bitdb/
+internal/bitmap/bitdb/
+internal/bitmap/db/
+internal/bitmap/listdb/
+logs/
+.vscode
+log.txt
+cmd/logs/

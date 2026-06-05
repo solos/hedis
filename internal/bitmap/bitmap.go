@@ -1,3 +1,5 @@
+//go:build legacy
+
 package bitmap
 
 import (
@@ -19,6 +21,7 @@ import (
 	"hedis/internal/base"
 	"hedis/internal/connection"
 	pb "hedis/internal/proto/types"
+	"hedis/internal/raft"
 	"hedis/internal/seqset"
 	"hedis/internal/store"
 )
@@ -40,8 +43,7 @@ func raftWrite(nh *dragonboat.NodeHost, pbcmd *pb.RedisCommand) (redisResponse, 
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	clusterId := uint64(128)
-	session := nh.GetNoOPSession(clusterId)
+	session := nh.GetNoOPSession(raft.GetClusterID())
 
 	result, err := nh.SyncPropose(ctx, session, data)
 	cancel()
