@@ -409,7 +409,7 @@ func normalizeNodeAddresses(addresses []string) ([]string, error) {
 	return out, nil
 }
 
-func Init(nodeID uint64, clusterID uint64, join bool, addresses []string, redisAddr string) {
+func Init(nodeID uint64, clusterID uint64, join bool, addresses []string, redisAddr string, shardRedisAddrs string, openReads bool, allowKeys bool, numShards int) {
 	normalized, err := normalizeNodeAddresses(addresses)
 	if err != nil {
 		panic("Init: " + err.Error())
@@ -425,23 +425,32 @@ func Init(nodeID uint64, clusterID uint64, join bool, addresses []string, redisA
 		panic(fmt.Sprintf("Init: nodeID %d out of range for %d addresses (valid: 1-%d)", nodeID, len(addresses), len(addresses)))
 	}
 
+	var shardAddrs []string
+	if shardRedisAddrs = strings.TrimSpace(shardRedisAddrs); shardRedisAddrs != "" {
+		for _, a := range strings.Split(shardRedisAddrs, ",") {
+			a = strings.TrimSpace(a)
+			if a != "" {
+				shardAddrs = append(shardAddrs, a)
+			}
+		}
+	}
+
+	router, err := NewShardRouter(numShards, clusterID, shardAddrs)
+	if err != nil {
+		panic("Init: " + err.Error())
+	}
+
 	raft.SetClusterID(clusterID)
+	raft.SetUseStaleRead(openReads)
+	raft.SetAllowKeysCommand(allowKeys)
+	raft.SetRedisAdvertiseAddr(redisAddr)
+	raft.SetShardAdvertises(router.RaftShardAdvertises())
 
 	// 设置 Dragonboat 日志级别为 WARNING，减少调试日志输出
 	logger.GetLogger("raft").SetLevel(logger.WARNING)
 	logger.GetLogger("rsm").SetLevel(logger.WARNING)
 	logger.GetLogger("transport").SetLevel(logger.WARNING)
 	logger.GetLogger("grpc").SetLevel(logger.WARNING)
-
-	rc := config.Config{
-		NodeID:             nodeID,
-		ClusterID:          clusterID,
-		ElectionRTT:        10,
-		HeartbeatRTT:       1,
-		CheckQuorum:        true,
-		SnapshotEntries:    10000, // 增加快照间隔，提高性能
-		CompactionOverhead: 500,   // 增加压缩阈值
-	}
 
 	datadir := fmt.Sprintf("data/node%d", nodeID)
 	nhc := config.NodeHostConfig{
@@ -463,15 +472,29 @@ func Init(nodeID uint64, clusterID uint64, join bool, addresses []string, redisA
 		}
 	}
 
-	if err := nh.StartOnDiskCluster(initialNodes, join, raft.NewDiskKV, rc); err != nil {
-		panic(err)
+	for _, shard := range router.Shards {
+		rc := config.Config{
+			NodeID:             nodeID,
+			ClusterID:          shard.ClusterID,
+			ElectionRTT:        10,
+			HeartbeatRTT:       1,
+			CheckQuorum:        true,
+			SnapshotEntries:    10000,
+			CompactionOverhead: 500,
+		}
+		if err := nh.StartOnDiskCluster(initialNodes, join, raft.NewDiskKV, rc); err != nil {
+			panic(fmt.Sprintf("StartOnDiskCluster shard %d (cluster %d): %v", shard.Index, shard.ClusterID, err))
+		}
 	}
 
-	s := newService(nh, "")
+	s := newService(nh, "", newPubSubHub(), nodeID, router)
 	raft.CommandObserver = func(args []string, elapsed time.Duration, addr string) {
 		s.mon.Send(Message{Args: args, Elapsed: elapsed, Addr: addr})
 	}
-	raft.StartExpirePurger(nh, nodeID)
+	raft.StartExpirePurger(nh, nodeID, router.ClusterIDs())
+
+	fmt.Printf("Started %d Raft group(s) on cluster-id base %d (slots 0-%d)\n",
+		router.NumShards(), clusterID, raft.ClusterSlotCount()-1)
 
 	go func() {
 		fmt.Printf("Redis server starting on %s\n", redisAddr)
@@ -504,7 +527,10 @@ func init() {
 	commandRegistry["set"] = raft.Set
 	commandRegistry["mset"] = raft.Mset
 	commandRegistry["get"] = raft.Get
+	commandRegistry["mget"] = raft.Mget
 	commandRegistry["keys"] = raft.Keys
+	commandRegistry["dbsize"] = raft.Dbsize
+	commandRegistry["flushdb"] = raft.Flushdb
 	commandRegistry["scan"] = raft.Scan
 	commandRegistry["expire"] = raft.Expire
 	commandRegistry["ttl"] = raft.Ttl
@@ -594,13 +620,16 @@ func init() {
 }
 
 type service struct {
-	nh   *dragonboat.NodeHost
-	auth string
-	mon  *monitor
+	nh     *dragonboat.NodeHost
+	nodeID uint64
+	router *ShardRouter
+	auth   string
+	mon    *monitor
+	pubsub *pubSubHub
 }
 
-func newService(nh *dragonboat.NodeHost, auth string) *service {
-	s := &service{nh: nh, auth: auth}
+func newService(nh *dragonboat.NodeHost, auth string, pubsub *pubSubHub, nodeID uint64, router *ShardRouter) *service {
+	s := &service{nh: nh, nodeID: nodeID, router: router, auth: auth, pubsub: pubsub}
 	s.mon = newMonitor(s)
 	return s
 }
@@ -624,16 +653,19 @@ func (s *service) Send(conn redcon.Conn, args []string, opts *SendOptions) {
 
 	start := time.Now()
 	addr := conn.RemoteAddr()
+	elapsed := time.Duration(0)
 	defer func() {
+		elapsed = time.Since(start)
+		s.recordSlowLog(args, addr, elapsed)
 		s.mon.Send(Message{
 			Args:    args,
-			Elapsed: time.Since(start),
+			Elapsed: elapsed,
 			Addr:    addr,
 		})
 	}()
 
 	db := connectionDB(conn)
-	if opts.Context != nil {
+	if opts != nil && opts.Context != nil {
 		if ct, ok := opts.Context.(map[string]interface{}); ok {
 			if d, exists := ct["db"].(uint32); exists {
 				db = int(d)
@@ -642,6 +674,28 @@ func (s *service) Send(conn redcon.Conn, args []string, opts *SendOptions) {
 	}
 
 	cmdName := strings.ToLower(args[0])
+
+	if ct, ok := connContext(conn); ok {
+		if ct["multi"] == true {
+			switch cmdName {
+			case "exec":
+				s.handleExec(conn, db)
+				return
+			case "discard":
+				s.handleDiscard(conn)
+				return
+			case "multi":
+				conn.WriteError("ERR MULTI calls can not be nested")
+				return
+			default:
+				if s.maybeClusterMoved(conn, cmdName, args) {
+					return
+				}
+				s.queueTxnCommand(conn, args)
+				return
+			}
+		}
+	}
 
 	if cmdName == "auth" {
 		auth.HandleAuth(conn, args)
@@ -652,23 +706,31 @@ func (s *service) Send(conn redcon.Conn, args []string, opts *SendOptions) {
 		return
 	}
 
-	if cmdName == "monitor" {
+	switch cmdName {
+	case "multi":
+		s.handleMulti(conn)
+		return
+	case "monitor":
 		s.runMonitor(conn, db)
+		return
+	case "subscribe":
+		s.runSubscribe(conn, args)
+		return
+	case "info":
+		s.handleInfo(conn, args)
+		return
+	case "slowlog":
+		s.handleSlowlog(conn, args)
+		return
+	case "publish":
+		s.handlePublish(conn, args)
+		return
+	case "unsubscribe":
+		s.handleUnsubscribe(conn, args)
 		return
 	}
 
-	switch cmdName {
-	case "ping", "auth", "select", "nodes", "cluster", "scan":
-	default:
-		raft.PrefixCommandKeys(cmdName, args, db)
-	}
-
-	// 从注册表查找处理函数
-	if handler, ok := commandRegistry[cmdName]; ok {
-		handler(s.nh, conn, db, raft.RedisCommand{DB: db, Args: args})
-	} else {
-		conn.WriteError(fmt.Sprintf("ERR unknown command '%s'", cmdName))
-	}
+	s.dispatchCommand(conn, db, args, false)
 }
 
 // ... (省略后续 Auth, Opened, Closed 等函数，保持不变) ...

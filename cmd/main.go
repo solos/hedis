@@ -38,10 +38,14 @@ func main() {
 	addr := flag.String("addr", "", "Nodehost address")
 	redisAddr := flag.String("redis-addr", "", "redis address")
 	join := flag.Bool("join", false, "Joining a new node")
+	openReads := flag.Bool("openreads", false, "Allow stale follower reads")
+	allowKeys := flag.Bool("allow-keys", false, "Enable KEYS command (prefer SCAN)")
+	shards := flag.Int("shards", 1, "Number of Raft groups (Redis Cluster hash slots)")
+	shardRedisAddrs := flag.String("shard-redis-addrs", "", "Per-shard Redis advertise addresses (comma-separated)")
 	flag.Parse()
 
 	addresses := strings.Split(*addr, ",")
-	service.Init(uint64(*nodeID), *clusterID, *join, addresses, *redisAddr)
+	service.Init(uint64(*nodeID), *clusterID, *join, addresses, *redisAddr, *shardRedisAddrs, *openReads, *allowKeys, *shards)
 
 	select {}
 }

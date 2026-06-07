@@ -60,44 +60,11 @@ func paginateStringItems(items []string, cursor, count int) (string, []string) {
 }
 
 func collectScanKeys(bitdb *sync.Map, kvdb *pebbledb, db int, match string) ([]string, error) {
-	prefix := strconv.Itoa(db) + "-"
-
 	var all []string
 	seen := make(map[string]struct{})
 
-	iter := kvdb.db.NewIter(kvdb.ro)
-	defer iter.Close()
-
-	for iter.SeekGE([]byte(prefix)); iter.Valid() && strings.HasPrefix(string(iter.Key()), prefix); iter.Next() {
-		key := string(iter.Key())
-		if !isKeysCandidate(key) {
-			continue
-		}
-		if v, err := kvdb.lookup(iter.Key()); err == nil {
-			if obj, err := unmarshalValue(v); err == nil && isValueExpired(obj) {
-				continue
-			}
-		}
-		logical := key[len(prefix):]
-		if match != "" {
-			matched, _ := filepath.Match(match, logical)
-			if !matched {
-				continue
-			}
-		}
-		if _, ok := seen[logical]; ok {
-			continue
-		}
-		seen[logical] = struct{}{}
-		all = append(all, logical)
-	}
-
-	bitdb.Range(func(k, v interface{}) bool {
-		key := k.(string)
-		if !isKeysCandidate(key) || !strings.HasPrefix(key, prefix) {
-			return true
-		}
-		logical := key[len(prefix):]
+	foreachDBKey(bitdb, kvdb, db, func(key string) bool {
+		logical := DisplayKey(key, db)
 		if match != "" {
 			matched, _ := filepath.Match(match, logical)
 			if !matched {

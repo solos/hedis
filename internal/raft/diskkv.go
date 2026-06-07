@@ -47,12 +47,20 @@ func decodeBitmapTimestamps(b []byte) (updatedAt, syncedAt uint64) {
 const (
 	appliedIndexKey    string = "disk_kv_applied_index"
 	snapshotMagic      string = "HEDISKV1"
-	testDBDirName      string = "data"
 	currentDBFilename  string = "current"
 	updatingDBFilename string = "current.updating"
 	ResultCodeSuccess  uint64 = 0
 	ResultCodeFailure  uint64 = 1
 )
+
+var testDBDirName = "data"
+
+// SetDataDir overrides the on-disk KV root used by DiskKV state machines.
+func SetDataDir(dir string) {
+	if strings.TrimSpace(dir) != "" {
+		testDBDirName = dir
+	}
+}
 
 // rawPebbleMarker tags snapshot entries whose Value is stored verbatim in Pebble
 // (hash/list/zset/stream subkeys and other non-protobuf values).
@@ -143,8 +151,9 @@ func readSnapshotCount(r io.Reader) (uint64, error) {
 // and TakeSnapshot operations. this is not a demonstration on how to build a
 // distributed key-value database.
 type RedisCommand struct {
-	DB   int
-	Args []string
+	DB        int
+	ClusterID uint64
+	Args      []string
 }
 
 type RedisResponse struct {
@@ -372,6 +381,14 @@ var (
 func init() {
 	// 注册读处理器
 	readHandlers["get"] = handleKVReadCommand
+	readHandlers["mget"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		return mget(d.bitdb, db, args)
+	}
+	readHandlers["dbsize"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		return dbsize(d.bitdb, db, args)
+	}
 	readHandlers["keys"] = handleKeysCommand
 	readHandlers["ttl"] = func(d *DiskKV, args []string) (RedisResponse, error) {
 		db := (*pebbledb)(atomic.LoadPointer(&d.db))
@@ -566,6 +583,7 @@ func init() {
 	writeHandlers["set"] = handleKVWriteCommand
 	writeHandlers["mset"] = handleKVWriteCommand
 	writeHandlers["del"] = handleKVWriteCommand
+	writeHandlers["flushdb"] = handleKVWriteCommand
 	writeHandlers["expire"] = handleKVWriteCommand
 	writeHandlers["persist"] = handleKVWriteCommand
 	writeHandlers["incr"] = handleKVWriteCommand
@@ -759,7 +777,17 @@ func (d *DiskKV) Update(ents []sm.Entry) ([]sm.Entry, error) {
 		cmdName := strings.ToLower(cmd.Args[0])
 		result := sm.Result{Value: uint64(ResultCodeFailure)}
 
-		if handler, ok := writeHandlers[cmdName]; ok {
+		if cmdName == execBatchCommand {
+			resp, err := d.execBatch(d.bitdb, db, cmd.Args)
+			if err == nil {
+				result.Value = uint64(ResultCodeSuccess)
+				if data, ok := resp.Response.([]byte); ok {
+					result.Data = data
+				}
+			} else {
+				result.Data = []byte(err.Error())
+			}
+		} else if handler, ok := writeHandlers[cmdName]; ok {
 			resp, err := handler(d.bitdb, db, cmd.Args)
 			if err == nil {
 				if cmdName == "zadd" || cmdName == "zincrby" {
@@ -1280,6 +1308,8 @@ func handleKVWriteCommand(bitdb *sync.Map, kvdb *pebbledb, args []string) (Redis
 		var val int64
 		val, err = del(bitdb, kvdb, args)
 		resp.Response = val
+	case "flushdb":
+		resp, err = flushdb(bitdb, kvdb, args)
 	case "incr":
 		var val int64
 		val, err = incr(bitdb, kvdb, args)

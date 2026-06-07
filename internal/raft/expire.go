@@ -68,29 +68,37 @@ func purgeExpiredKeys(bitdb *sync.Map, kvdb *pebbledb) (int64, error) {
 	return int64(len(keys)), nil
 }
 
-func deleteExpiredAfterGet(nh *dragonboat.NodeHost, db int, key string) {
+func deleteExpiredAfterGet(nh *dragonboat.NodeHost, db int, key string, clusterID uint64) {
 	_, err := raftWrite(nh, RedisCommand{
-		DB:   db,
-		Args: []string{"delexpired", key},
+		DB:        db,
+		ClusterID: clusterID,
+		Args:      []string{"delexpired", key},
 	})
 	if err != nil {
 		slog.Error("failed to delete expired key after GET", "key", key, "error", err)
 	}
 }
 
-// StartExpirePurger periodically proposes purge of expired string keys on the leader.
-func StartExpirePurger(nh *dragonboat.NodeHost, nodeID uint64) {
+// StartExpirePurger periodically proposes purge of expired string keys on each shard leader.
+func StartExpirePurger(nh *dragonboat.NodeHost, nodeID uint64, clusterIDs []uint64) {
+	if len(clusterIDs) == 0 {
+		clusterIDs = []uint64{GetClusterID()}
+	}
 	go func() {
 		ticker := time.NewTicker(expirePurgeInterval)
 		defer ticker.Stop()
 		for range ticker.C {
-			clusterID := GetClusterID()
-			leaderID, _, err := nh.GetLeaderID(clusterID)
-			if err != nil || leaderID != nodeID {
-				continue
-			}
-			if _, err := raftWrite(nh, RedisCommand{Args: []string{"_purgeexpired"}}); err != nil {
-				slog.Debug("expire purge failed", "error", err)
+			for _, clusterID := range clusterIDs {
+				leaderID, _, err := nh.GetLeaderID(clusterID)
+				if err != nil || leaderID != nodeID {
+					continue
+				}
+				if _, err := raftWrite(nh, RedisCommand{
+					ClusterID: clusterID,
+					Args:      []string{"_purgeexpired"},
+				}); err != nil {
+					slog.Debug("expire purge failed", "cluster", clusterID, "error", err)
+				}
 			}
 		}
 	}()

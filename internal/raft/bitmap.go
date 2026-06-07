@@ -21,23 +21,58 @@ import (
 
 const bitmapType = "bitmap"
 
+const InvalidResponseErr = "ERR invalid response"
+
+func clusterIDFor(cmd RedisCommand) uint64 {
+	if cmd.ClusterID != 0 {
+		return cmd.ClusterID
+	}
+	return GetClusterID()
+}
+
+// ExecuteRead runs a linearizable (or stale) Raft read for the target shard.
+func ExecuteRead(nh *dragonboat.NodeHost, cmd RedisCommand) (RedisResponse, error) {
+	return raftRead(nh, cmd)
+}
+
+// ExecuteWrite proposes a write to the target shard's Raft group.
+func ExecuteWrite(nh *dragonboat.NodeHost, cmd RedisCommand) (RedisResponse, error) {
+	return raftWrite(nh, cmd)
+}
+
 func raftRead(nh *dragonboat.NodeHost, cmd RedisCommand) (RedisResponse, error) {
+	if useStaleRead {
+		if resp, err := tryStaleRead(nh, cmd); err == nil {
+			return resp, nil
+		}
+	}
+	return syncRaftRead(nh, cmd)
+}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-
-	result, err := nh.SyncRead(ctx, GetClusterID(), cmd)
-	cancel()
-
+func tryStaleRead(nh *dragonboat.NodeHost, cmd RedisCommand) (RedisResponse, error) {
+	result, err := nh.StaleRead(clusterIDFor(cmd), cmd)
 	if err != nil {
 		return RedisResponse{}, err
 	}
+	r, ok := result.(RedisResponse)
+	if !ok {
+		return RedisResponse{}, fmt.Errorf("invalid stale read response for cmd %s", cmd.Args[0])
+	}
+	return r, nil
+}
 
+func syncRaftRead(nh *dragonboat.NodeHost, cmd RedisCommand) (RedisResponse, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	result, err := nh.SyncRead(ctx, clusterIDFor(cmd), cmd)
+	cancel()
+	if err != nil {
+		return RedisResponse{}, err
+	}
 	r, ok := result.(RedisResponse)
 	if !ok {
 		cmdName := cmd.Args[0]
 		msg := fmt.Sprintf("invalid response for cmd %s", cmdName)
-		err := errors.New(msg)
-		return RedisResponse{}, err
+		return RedisResponse{}, errors.New(msg)
 	}
 	return r, nil
 }
@@ -53,7 +88,7 @@ func raftWrite(nh *dragonboat.NodeHost, cmd RedisCommand) (RedisResponse, error)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	session := nh.GetNoOPSession(GetClusterID())
+	session := nh.GetNoOPSession(clusterIDFor(cmd))
 
 	result, err := nh.SyncPropose(ctx, session, data)
 	cancel()

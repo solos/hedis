@@ -343,7 +343,7 @@ func Get(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
 	}
 
 	if result.Expired && len(cmd.Args) >= 2 {
-		deleteExpiredAfterGet(nh, db, cmd.Args[1])
+		deleteExpiredAfterGet(nh, db, cmd.Args[1], cmd.ClusterID)
 	}
 
 	if result.Response == nil {
@@ -354,6 +354,10 @@ func Get(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
 }
 
 func Keys(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	if !AllowKeysCommand {
+		conn.WriteError("ERR KEYS is disabled; use SCAN")
+		return
+	}
 	result, err := raftRead(nh, cmd)
 	if err != nil {
 		conn.WriteError(err.Error())
@@ -361,6 +365,45 @@ func Keys(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
 	}
 
 	conn.WriteAny(result.Response)
+}
+
+func Mget(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	items, ok := result.Response.([]interface{})
+	if !ok {
+		conn.WriteError(invalidResponseErr)
+		return
+	}
+	conn.WriteArray(len(items))
+	for _, item := range items {
+		if item == nil {
+			conn.WriteNull()
+			continue
+		}
+		conn.WriteAny(item)
+	}
+}
+
+func Dbsize(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	writeResponseInt64(conn, result)
+}
+
+func Flushdb(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	_, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	conn.WriteString("OK")
 }
 
 func Ping(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
@@ -396,10 +439,26 @@ func Select(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand)
 }
 
 func Nodes(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
-	clusterID := GetClusterID()
+	shards := ActiveShardAdvertises()
+	if len(shards) <= 1 {
+		clusterID := shards[0].ClusterID
+		if cmd.ClusterID != 0 {
+			clusterID = cmd.ClusterID
+		}
+		writeClusterNodeEntries(conn, nh, clusterID)
+		return
+	}
+
+	conn.WriteArray(len(shards))
+	for _, shard := range shards {
+		writeClusterNodeEntries(conn, nh, shard.ClusterID)
+	}
+}
+
+func writeClusterNodeEntries(conn redcon.Conn, nh *dragonboat.NodeHost, clusterID uint64) {
 	membership, err := nh.GetClusterMembership(context.Background(), clusterID)
 	if err != nil {
-		conn.WriteError(err.Error())
+		conn.WriteArray(0)
 		return
 	}
 
@@ -427,9 +486,54 @@ func Cluster(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand
 	switch subCommand {
 	case "nodes":
 		Nodes(nh, conn, db, cmd)
+	case "slots":
+		ClusterSlots(nh, conn, db, cmd)
+	case "keyslot":
+		ClusterKeyslot(nh, conn, db, cmd)
 	default:
 		conn.WriteError(fmt.Sprintf("ERR unknown cluster subcommand '%s'", subCommand))
 	}
+}
+
+func ClusterSlots(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	slots := BuildClusterSlots()
+	conn.WriteArray(len(slots))
+	for _, slot := range slots {
+		fields, ok := slot.([]interface{})
+		if !ok {
+			conn.WriteError(invalidResponseErr)
+			return
+		}
+		conn.WriteArray(len(fields))
+		for _, field := range fields {
+			switch v := field.(type) {
+			case int64:
+				conn.WriteInt64(v)
+			case []interface{}:
+				conn.WriteArray(len(v))
+				for _, nodeField := range v {
+					switch nf := nodeField.(type) {
+					case string:
+						conn.WriteBulkString(nf)
+					case int64:
+						conn.WriteInt64(nf)
+					default:
+						conn.WriteAny(nf)
+					}
+				}
+			default:
+				conn.WriteAny(v)
+			}
+		}
+	}
+}
+
+func ClusterKeyslot(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	if len(cmd.Args) != 3 {
+		conn.WriteError("ERR wrong number of arguments for 'cluster keyslot' command")
+		return
+	}
+	conn.WriteInt(KeySlot(cmd.Args[2]))
 }
 
 func Set(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
@@ -1274,13 +1378,14 @@ func Zpopmax(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand
 	writeJSONStringSliceArray(conn, result)
 }
 
-func tryBZPopOnce(nh *dragonboat.NodeHost, conn redcon.Conn, db int, keys []string, popCmd, clientAddr string) bool {
+func tryBZPopOnce(nh *dragonboat.NodeHost, conn redcon.Conn, db int, clusterID uint64, keys []string, popCmd, clientAddr string) bool {
 	for _, key := range keys {
 		popArgs := []string{popCmd, key, "1"}
 		start := time.Now()
 		popRes, err := raftWrite(nh, RedisCommand{
-			DB:   db,
-			Args: popArgs,
+			DB:        db,
+			ClusterID: clusterID,
+			Args:      popArgs,
 		})
 		if CommandObserver != nil {
 			CommandObserver(popArgs, time.Since(start), clientAddr)
@@ -1305,7 +1410,7 @@ func tryBZPopOnce(nh *dragonboat.NodeHost, conn redcon.Conn, db int, keys []stri
 	return false
 }
 
-func bzpop(nh *dragonboat.NodeHost, conn redcon.Conn, db int, keys []string, timeout float64, popCmd, clientAddr string) {
+func bzpop(nh *dragonboat.NodeHost, conn redcon.Conn, db int, clusterID uint64, keys []string, timeout float64, popCmd, clientAddr string) {
 	var deadline time.Time
 	hasTimeout := timeout > 0
 	if hasTimeout {
@@ -1313,7 +1418,7 @@ func bzpop(nh *dragonboat.NodeHost, conn redcon.Conn, db int, keys []string, tim
 	}
 
 	for {
-		if tryBZPopOnce(nh, conn, db, keys, popCmd, clientAddr) {
+		if tryBZPopOnce(nh, conn, db, clusterID, keys, popCmd, clientAddr) {
 			return
 		}
 
@@ -1350,7 +1455,7 @@ func Bzpopmin(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisComman
 		conn.WriteError("ERR timeout is not a float or out of range")
 		return
 	}
-	bzpop(nh, conn, db, keys, timeout, "zpopmin", conn.RemoteAddr())
+	bzpop(nh, conn, db, cmd.ClusterID, keys, timeout, "zpopmin", conn.RemoteAddr())
 }
 
 func Bzpopmax(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
@@ -1364,7 +1469,7 @@ func Bzpopmax(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisComman
 		conn.WriteError("ERR timeout is not a float or out of range")
 		return
 	}
-	bzpop(nh, conn, db, keys, timeout, "zpopmax", conn.RemoteAddr())
+	bzpop(nh, conn, db, cmd.ClusterID, keys, timeout, "zpopmax", conn.RemoteAddr())
 }
 
 func Zrem(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {

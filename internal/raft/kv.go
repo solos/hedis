@@ -189,11 +189,75 @@ func incrStringKey(bitdb *sync.Map, kvdb *pebbledb, key string, delta int64) (in
 	return x, writeStringKey(bitdb, kvdb, key, newValue, obj.ExpireAt)
 }
 
-func isKeysCandidate(key string) bool {
-	if key == raftAppliedIndexKey {
+func compositeOwnerKey(raw string) (owner string, ok bool) {
+	if raw == raftAppliedIndexKey {
+		return "", false
+	}
+	for _, marker := range []string{":z:s:", ":z:m:", ":h:", ":x:", ":s:"} {
+		if idx := strings.Index(raw, marker); idx >= 0 {
+			return raw[:idx], true
+		}
+	}
+	for _, suffix := range []string{":hlen", ":zlen", ":head", ":len"} {
+		if strings.HasSuffix(raw, suffix) {
+			return raw[:len(raw)-len(suffix)], true
+		}
+	}
+	return "", false
+}
+
+func isIntegerListIndex(s string) bool {
+	if s == "" {
 		return false
 	}
-	return !strings.Contains(key, ":")
+	start := 0
+	if s[0] == '-' {
+		if len(s) == 1 {
+			return false
+		}
+		start = 1
+	}
+	for i := start; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func hasListMeta(kvdb *pebbledb, key string) bool {
+	if _, err := kvdb.lookup([]byte(key + ":head")); err == nil {
+		return true
+	}
+	if _, err := kvdb.lookup([]byte(key + ":len")); err == nil {
+		return true
+	}
+	return false
+}
+
+func internalKeyOwner(raw string, kvdb *pebbledb) string {
+	if owner, ok := compositeOwnerKey(raw); ok {
+		return owner
+	}
+	if strings.Contains(raw, ":") {
+		idx := strings.LastIndex(raw, ":")
+		if idx >= 0 && isIntegerListIndex(raw[idx+1:]) {
+			candidate := raw[:idx]
+			if hasListMeta(kvdb, candidate) {
+				return candidate
+			}
+		}
+	}
+	return raw
+}
+
+func isExpiredOwnerKey(bitdb *sync.Map, kvdb *pebbledb, owner string) bool {
+	if v, err := kvdb.lookup([]byte(owner)); err == nil {
+		if obj, err := unmarshalValue(v); err == nil && isValueExpired(obj) {
+			return true
+		}
+	}
+	return false
 }
 
 func keyExists(bitdb *sync.Map, kvdb *pebbledb, key string) (bool, error) {
@@ -350,10 +414,7 @@ func setkeyCanApply(bitdb *sync.Map, kvdb *pebbledb, key string, nx, xx bool) (b
 		return true, nil
 	}
 	if hasCompositeSubkeys(kvdb, key) {
-		if nx {
-			return false, wrongTypeError()
-		}
-		return true, nil
+		return false, wrongTypeError()
 	}
 	if xx {
 		return false, nil
@@ -397,6 +458,16 @@ func setkey(bitdb *sync.Map, kvdb *pebbledb, args []string) (bool, error) {
 func mset(bitdb *sync.Map, kvdb *pebbledb, args []string) error {
 	if len(args) < 3 || len(args)%2 != 1 {
 		return errors.New("ERR wrong number of arguments for 'mset' command")
+	}
+
+	for i := 1; i < len(args); i += 2 {
+		key := args[i]
+		if isBitmapKey(bitdb, key) {
+			return wrongTypeError()
+		}
+		if hasCompositeSubkeys(kvdb, key) {
+			return wrongTypeError()
+		}
 	}
 
 	batch := kvdb.db.NewBatch()
@@ -488,6 +559,45 @@ func del(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
 	return count, nil
 }
 
+func foreachDBKey(bitdb *sync.Map, kvdb *pebbledb, db int, fn func(internalKey string) bool) {
+	seen := make(map[string]struct{})
+	emit := func(owner string) bool {
+		if owner == "" || owner == raftAppliedIndexKey {
+			return true
+		}
+		if _, ok := seen[owner]; ok {
+			return true
+		}
+		if isExpiredOwnerKey(bitdb, kvdb, owner) {
+			return true
+		}
+		seen[owner] = struct{}{}
+		return fn(owner)
+	}
+
+	for _, prefix := range dbPrefixes(db) {
+		iter := kvdb.db.NewIter(kvdb.ro)
+		for iter.SeekGE([]byte(prefix)); iter.Valid() && strings.HasPrefix(string(iter.Key()), prefix); iter.Next() {
+			raw := string(iter.Key())
+			if !emit(internalKeyOwner(raw, kvdb)) {
+				iter.Close()
+				return
+			}
+		}
+		iter.Close()
+	}
+
+	bitdb.Range(func(k, v interface{}) bool {
+		key := k.(string)
+		for _, prefix := range dbPrefixes(db) {
+			if strings.HasPrefix(key, prefix) {
+				return emit(key)
+			}
+		}
+		return true
+	})
+}
+
 func keys(bitdb *sync.Map, kvdb *pebbledb, args []string) (RedisResponse, error) {
 	resp := RedisResponse{}
 	if len(args) != 2 {
@@ -497,10 +607,9 @@ func keys(bitdb *sync.Map, kvdb *pebbledb, args []string) (RedisResponse, error)
 	}
 
 	pattern := args[1]
-	prefix := ""
-	dashIndex := strings.Index(pattern, "-")
-	if dashIndex != -1 {
-		prefix = pattern[:dashIndex+1]
+	prefix, logicalPattern := splitInternalPattern(pattern)
+	if prefix == "" {
+		return resp, errors.New("ERR invalid keys pattern")
 	}
 
 	results := []string{}
@@ -513,40 +622,135 @@ func keys(bitdb *sync.Map, kvdb *pebbledb, args []string) (RedisResponse, error)
 		results = append(results, logicalKey)
 	}
 
-	// Iterate over kvdb
-	iter := kvdb.db.NewIter(kvdb.ro)
-	defer iter.Close()
+	db, hasDB := dbFromInternalPrefix(prefix)
 
-	for iter.SeekGE([]byte(prefix)); iter.Valid() && strings.HasPrefix(string(iter.Key()), prefix); iter.Next() {
-		key := string(iter.Key())
-		if !isKeysCandidate(key) {
-			continue
-		}
-		if v, err := kvdb.lookup(iter.Key()); err == nil {
-			if obj, err := unmarshalValue(v); err == nil && isValueExpired(obj) {
-				continue
-			}
-		}
-		matched, _ := filepath.Match(pattern, key)
-		if matched {
-			addKey(key[len(prefix):])
-		}
-	}
-
-	// Iterate over bitdb (bitmaps may also exist in Pebble after Sync)
-	bitdb.Range(func(k, v interface{}) bool {
-		key := k.(string)
-		if !isKeysCandidate(key) || !strings.HasPrefix(key, prefix) {
+	visit := func(key string) bool {
+		if !strings.HasPrefix(key, prefix) {
 			return true
 		}
-		matched, _ := filepath.Match(pattern, key)
+		logical := key[len(prefix):]
+		matched, _ := filepath.Match(logicalPattern, logical)
 		if matched {
-			addKey(key[len(prefix):])
+			addKey(logical)
 		}
 		return true
-	})
+	}
+
+	if hasDB {
+		foreachDBKey(bitdb, kvdb, db, visit)
+	} else {
+		iter := kvdb.db.NewIter(kvdb.ro)
+		defer iter.Close()
+		seenRaw := make(map[string]struct{})
+		emit := func(raw string) {
+			owner := internalKeyOwner(raw, kvdb)
+			if isExpiredOwnerKey(bitdb, kvdb, owner) {
+				return
+			}
+			logical := owner[len(prefix):]
+			matched, _ := filepath.Match(logicalPattern, logical)
+			if matched {
+				addKey(logical)
+			}
+		}
+		for iter.SeekGE([]byte(prefix)); iter.Valid() && strings.HasPrefix(string(iter.Key()), prefix); iter.Next() {
+			raw := string(iter.Key())
+			if raw == raftAppliedIndexKey {
+				continue
+			}
+			if _, ok := seenRaw[raw]; ok {
+				continue
+			}
+			seenRaw[raw] = struct{}{}
+			emit(raw)
+		}
+		bitdb.Range(func(k, v interface{}) bool {
+			key := k.(string)
+			if !strings.HasPrefix(key, prefix) {
+				return true
+			}
+			if _, ok := seenRaw[key]; ok {
+				return true
+			}
+			seenRaw[key] = struct{}{}
+			emit(key)
+			return true
+		})
+	}
 
 	resp.Response = results
+	return resp, nil
+}
+
+func mget(bitdb *sync.Map, kvdb *pebbledb, args []string) (RedisResponse, error) {
+	resp := RedisResponse{}
+	if len(args) < 2 {
+		return resp, errors.New("ERR wrong number of arguments for 'mget' command")
+	}
+	results := make([]interface{}, len(args)-1)
+	for i, key := range args[1:] {
+		item, err := getkey(bitdb, kvdb, []string{"get", key})
+		if err != nil {
+			return resp, err
+		}
+		results[i] = item.Response
+	}
+	resp.Response = results
+	return resp, nil
+}
+
+func dbsize(bitdb *sync.Map, kvdb *pebbledb, args []string) (RedisResponse, error) {
+	resp := RedisResponse{}
+	if len(args) != 2 {
+		return resp, errors.New("ERR wrong number of arguments for 'dbsize' command")
+	}
+	db, err := strconv.Atoi(args[1])
+	if err != nil || !validDBIndex(db) {
+		return resp, errors.New("ERR invalid DB index")
+	}
+	var count int64
+	foreachDBKey(bitdb, kvdb, db, func(string) bool {
+		count++
+		return true
+	})
+	resp.Response = count
+	return resp, nil
+}
+
+func flushdb(bitdb *sync.Map, kvdb *pebbledb, args []string) (RedisResponse, error) {
+	resp := RedisResponse{}
+	if len(args) < 2 {
+		return resp, errors.New("ERR wrong number of arguments for 'flushdb' command")
+	}
+	db, err := strconv.Atoi(args[1])
+	if err != nil || !validDBIndex(db) {
+		return resp, errors.New("ERR invalid DB index")
+	}
+	var keysToDelete []string
+	foreachDBKey(bitdb, kvdb, db, func(key string) bool {
+		keysToDelete = append(keysToDelete, key)
+		return true
+	})
+	if len(keysToDelete) == 0 {
+		resp.Response = int64(0)
+		return resp, nil
+	}
+
+	batch := kvdb.db.NewBatch()
+	for _, key := range keysToDelete {
+		if v, ok := bitdb.Load(key); ok {
+			if _, ok := v.(*base.KeyNode); !ok {
+				return resp, errors.New("item not key node")
+			}
+			bitdb.Delete(key)
+		}
+		deleteCompositeSubkeys(batch, key)
+		batch.Delete([]byte(key), nil)
+	}
+	if err := kvdb.db.Apply(batch, kvdb.wo); err != nil {
+		return resp, err
+	}
+	resp.Response = int64(len(keysToDelete))
 	return resp, nil
 }
 
@@ -654,10 +858,13 @@ func sadd(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
 
 	batch := kvdb.db.NewBatch()
 	addedCount := int64(0)
-
+	seen := make(map[string]struct{}, len(members))
 	for _, member := range members {
+		if _, ok := seen[member]; ok {
+			continue
+		}
+		seen[member] = struct{}{}
 		memberKey := []byte(fmt.Sprintf("%s:s:%s", key, member))
-		// Check if member already exists
 		if _, err := kvdb.lookup(memberKey); err == pebble.ErrNotFound {
 			batch.Set(memberKey, []byte{1}, nil)
 			addedCount++
