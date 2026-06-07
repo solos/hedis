@@ -8,7 +8,7 @@ import (
 	"github.com/cockroachdb/pebble"
 )
 
-func TestSetkeyClearsCompositeSubkeys(t *testing.T) {
+func TestSetkeyWrongTypeOnHash(t *testing.T) {
 	bitdb := &sync.Map{}
 	kvdb, err := createDB(filepath.Join(t.TempDir(), "db"))
 	if err != nil {
@@ -19,37 +19,40 @@ func TestSetkeyClearsCompositeSubkeys(t *testing.T) {
 	key := "0-k"
 	batch := kvdb.db.NewBatch()
 	batch.Set([]byte(key+":h:field"), []byte("hashval"), nil)
-	batch.Set([]byte(key+":-1"), []byte("listitem"), nil)
-	batch.Set([]byte(key+":x:meta"), []byte("meta"), nil)
 	if err := kvdb.db.Apply(batch, kvdb.wo); err != nil {
 		t.Fatalf("seed subkeys: %v", err)
 	}
 
-	applied, err := setkey(bitdb, kvdb, []string{"set", key, "string"})
-	if err != nil || !applied {
-		t.Fatalf("setkey: applied=%v err=%v", applied, err)
+	_, err = setkey(bitdb, kvdb, []string{"set", key, "string"})
+	if err == nil || err.Error() != wrongTypeErr {
+		t.Fatalf("setkey on hash err=%v, want WRONGTYPE", err)
 	}
+	if _, err := kvdb.lookup([]byte(key + ":h:field")); err != nil {
+		t.Fatalf("hash subkey should remain: %v", err)
+	}
+}
 
-	val, err := kvdb.lookup([]byte(key))
+func TestMsetWrongTypeOnHash(t *testing.T) {
+	bitdb := &sync.Map{}
+	kvdb, err := createDB(filepath.Join(t.TempDir(), "db"))
 	if err != nil {
-		t.Fatalf("main key missing: %v", err)
+		t.Fatalf("createDB: %v", err)
 	}
-	if string(val) == "" {
-		t.Fatal("main key empty")
+	defer kvdb.close()
+
+	key := "0-k"
+	batch := kvdb.db.NewBatch()
+	batch.Set([]byte(key+":h:field"), []byte("hashval"), nil)
+	if err := kvdb.db.Apply(batch, kvdb.wo); err != nil {
+		t.Fatalf("seed subkeys: %v", err)
 	}
 
-	for _, sub := range []string{key + ":h:field", key + ":-1", key + ":x:meta"} {
-		if _, err := kvdb.lookup([]byte(sub)); err != pebble.ErrNotFound {
-			t.Fatalf("subkey %q still present after SET, err=%v", sub, err)
-		}
+	err = mset(bitdb, kvdb, []string{"mset", key, "v", "0-other", "ok"})
+	if err == nil || err.Error() != wrongTypeErr {
+		t.Fatalf("mset on hash err=%v, want WRONGTYPE", err)
 	}
-
-	resp, err := getkey(bitdb, kvdb, []string{"get", key})
-	if err != nil {
-		t.Fatalf("getkey: %v", err)
-	}
-	if string(resp.Response.([]byte)) != "string" {
-		t.Fatalf("get returned %q, want %q", resp.Response, "string")
+	if _, err := kvdb.lookup([]byte(key + ":h:field")); err == pebble.ErrNotFound {
+		t.Fatal("hash subkey should remain after failed mset")
 	}
 }
 

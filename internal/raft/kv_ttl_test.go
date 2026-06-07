@@ -50,6 +50,53 @@ func TestExpireAndTTL(t *testing.T) {
 	}
 }
 
+func TestExpireAndTTLWithHashTagKey(t *testing.T) {
+	bitdb := &sync.Map{}
+	kvdb, err := createDB(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatalf("createDB: %v", err)
+	}
+	defer kvdb.close()
+
+	key := GenKey("{c}:ttl", 0)
+	applied, err := setkey(bitdb, kvdb, []string{"set", key, "v"})
+	if err != nil || !applied {
+		t.Fatalf("set: %v", err)
+	}
+
+	n, err := expire(bitdb, kvdb, []string{"expire", key, "3600"})
+	if err != nil || n != 1 {
+		t.Fatalf("expire = (%d, %v)", n, err)
+	}
+
+	ttlVal, err := ttl(bitdb, kvdb, []string{"ttl", key})
+	if err != nil || ttlVal <= 0 || ttlVal > 3600 {
+		t.Fatalf("ttl = (%d, %v)", ttlVal, err)
+	}
+	if hasCompositeSubkeys(kvdb, key) {
+		t.Fatal("unexpected composite subkeys after set+expire")
+	}
+}
+
+func TestSaddDedupesMembersInSameCommand(t *testing.T) {
+	bitdb := &sync.Map{}
+	kvdb, err := createDB(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatalf("createDB: %v", err)
+	}
+	defer kvdb.close()
+
+	key := GenKey("{c}:set", 0)
+	added, err := sadd(bitdb, kvdb, []string{"sadd", key, "x", "y", "x"})
+	if err != nil || added != 2 {
+		t.Fatalf("sadd = (%d, %v)", added, err)
+	}
+	n, err := scard(bitdb, kvdb, []string{"scard", key})
+	if err != nil || n != 2 {
+		t.Fatalf("scard = (%d, %v)", n, err)
+	}
+}
+
 func TestTTLExpiredKeyReturnsMinusTwo(t *testing.T) {
 	bitdb := &sync.Map{}
 	kvdb, err := createDB(filepath.Join(t.TempDir(), "db"))
