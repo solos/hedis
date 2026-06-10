@@ -78,6 +78,34 @@ func TestExpireAndTTLWithHashTagKey(t *testing.T) {
 	}
 }
 
+func TestTTLStringKeyWithCompositeSubkeys(t *testing.T) {
+	bitdb := &sync.Map{}
+	kvdb, err := createDB(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatalf("createDB: %v", err)
+	}
+	defer kvdb.close()
+
+	key := GenKey("{c}:ttl", 0)
+	applied, err := setkey(bitdb, kvdb, []string{"set", key, "v"})
+	if err != nil || !applied {
+		t.Fatalf("set: %v", err)
+	}
+	// Simulate composite subkeys left under the same prefix (e.g. stale list index).
+	if err := kvdb.db.Set([]byte(key+":head"), []byte("0"), kvdb.wo); err != nil {
+		t.Fatalf("seed composite subkey: %v", err)
+	}
+
+	n, err := expire(bitdb, kvdb, []string{"expire", key, "120"})
+	if err != nil || n != 1 {
+		t.Fatalf("expire = (%d, %v)", n, err)
+	}
+	ttlVal, err := ttl(bitdb, kvdb, []string{"ttl", key})
+	if err != nil || ttlVal <= 0 || ttlVal > 120 {
+		t.Fatalf("ttl = (%d, %v)", ttlVal, err)
+	}
+}
+
 func TestSaddDedupesMembersInSameCommand(t *testing.T) {
 	bitdb := &sync.Map{}
 	kvdb, err := createDB(filepath.Join(t.TempDir(), "db"))

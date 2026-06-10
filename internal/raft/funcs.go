@@ -115,7 +115,7 @@ func writeResponseStringSlice(conn redcon.Conn, result RedisResponse) {
 }
 
 func writeRaftInt64OrZero(conn redcon.Conn, result RedisResponse) {
-	val, err := raftInt64Response(result)
+	val, err := raftValueInt64(result)
 	if err != nil {
 		conn.WriteInt64(0)
 		return

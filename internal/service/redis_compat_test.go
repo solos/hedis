@@ -202,17 +202,32 @@ func TestRedisCompatTTLAndScan(t *testing.T) {
 	ctx := context.Background()
 
 	key := compatKey("ttl")
-	if err := rdb.Set(ctx, key, "v", 3600*time.Second).Err(); err != nil {
+	if err := rdb.Set(ctx, key, "v", 0).Err(); err != nil {
 		t.Fatal(err)
+	}
+	ok, err := rdb.Expire(ctx, key, 3600*time.Second).Result()
+	if err != nil || !ok {
+		t.Fatalf("expire = %v err=%v", ok, err)
 	}
 	ttl, err := rdb.TTL(ctx, key).Result()
 	if err != nil {
-		t.Fatalf("ttl err=%v", err)
+		t.Fatalf("ttl after expire err=%v", err)
+	}
+	if ttl <= 0 || ttl > 3600*time.Second {
+		t.Fatalf("ttl after expire = %v", ttl)
+	}
+
+	if err := rdb.Set(ctx, key, "v", 3600*time.Second).Err(); err != nil {
+		t.Fatal(err)
+	}
+	ttl, err = rdb.TTL(ctx, key).Result()
+	if err != nil {
+		t.Fatalf("ttl after set ex err=%v", err)
 	}
 	if ttl <= 0 || ttl > 3600*time.Second {
 		t.Fatalf("ttl after set ex = %v", ttl)
 	}
-	ok, err := rdb.Persist(ctx, key).Result()
+	ok, err = rdb.Persist(ctx, key).Result()
 	if err != nil || !ok {
 		t.Fatalf("persist = %v err=%v", ok, err)
 	}

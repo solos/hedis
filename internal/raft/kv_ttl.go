@@ -42,14 +42,17 @@ func expire(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
 	if isBitmapKey(bitdb, key) {
 		return 0, wrongTypeError()
 	}
-	if hasCompositeSubkeys(kvdb, key) {
-		return 0, wrongTypeError()
-	}
 	obj, exists, err := loadStringValue(kvdb, key)
 	if err != nil {
 		return 0, err
 	}
-	if !exists || isValueExpired(obj) {
+	if !exists {
+		if hasCompositeSubkeys(kvdb, key) {
+			return 0, wrongTypeError()
+		}
+		return 0, nil
+	}
+	if isValueExpired(obj) {
 		return 0, nil
 	}
 	obj.ExpireAt = uint64(time.Now().UnixNano()) + uint64(seconds)*1_000_000_000
@@ -88,24 +91,27 @@ func keyTTLSeconds(bitdb *sync.Map, kvdb *pebbledb, key string) (int64, error) {
 	if isBitmapKey(bitdb, key) {
 		return 0, wrongTypeError()
 	}
-	if hasCompositeSubkeys(kvdb, key) {
-		return 0, wrongTypeError()
-	}
 	obj, exists, err := loadStringValue(kvdb, key)
 	if err != nil {
 		return 0, err
 	}
-	if !exists || isValueExpired(obj) {
-		return -2, nil
+	if exists {
+		if isValueExpired(obj) {
+			return -2, nil
+		}
+		if obj.ExpireAt == 0 {
+			return -1, nil
+		}
+		remaining := int64(obj.ExpireAt) - time.Now().UnixNano()
+		if remaining <= 0 {
+			return -2, nil
+		}
+		return remaining / 1_000_000_000, nil
 	}
-	if obj.ExpireAt == 0 {
-		return -1, nil
+	if hasCompositeSubkeys(kvdb, key) {
+		return 0, wrongTypeError()
 	}
-	remaining := int64(obj.ExpireAt) - time.Now().UnixNano()
-	if remaining <= 0 {
-		return -2, nil
-	}
-	return remaining / 1_000_000_000, nil
+	return -2, nil
 }
 
 func persist(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
@@ -116,14 +122,17 @@ func persist(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
 	if isBitmapKey(bitdb, key) {
 		return 0, wrongTypeError()
 	}
-	if hasCompositeSubkeys(kvdb, key) {
-		return 0, wrongTypeError()
-	}
 	obj, exists, err := loadStringValue(kvdb, key)
 	if err != nil {
 		return 0, err
 	}
-	if !exists || isValueExpired(obj) {
+	if !exists {
+		if hasCompositeSubkeys(kvdb, key) {
+			return 0, wrongTypeError()
+		}
+		return 0, nil
+	}
+	if isValueExpired(obj) {
 		return 0, nil
 	}
 	if obj.ExpireAt == 0 {
