@@ -17,6 +17,8 @@ func TestRedisAddrsEqual(t *testing.T) {
 }
 
 func TestClusterRedirectTarget(t *testing.T) {
+	prev := raft.RedisAdvertiseAddr()
+	t.Cleanup(func() { raft.SetRedisAdvertiseAddr(prev) })
 	raft.SetRedisAdvertiseAddr("127.0.0.1:6379")
 	router, err := NewShardRouter(2, 128, []string{"127.0.0.1:6379", "127.0.0.1:6380"})
 	if err != nil {

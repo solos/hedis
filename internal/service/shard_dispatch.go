@@ -44,6 +44,8 @@ func (s *service) handleDBFanout(conn redcon.Conn, db int, args []string) {
 		s.fanoutDbsize(conn, db, args)
 	case "flushdb":
 		s.fanoutFlushdb(conn, db, args)
+	case "flushall":
+		s.fanoutFlushall(conn, args)
 	case "scan":
 		s.fanoutScan(conn, db, args)
 	case "keys":
@@ -85,6 +87,30 @@ func (s *service) fanoutFlushdb(conn redcon.Conn, db int, args []string) {
 	if flushErr != nil {
 		conn.WriteError(flushErr.Error())
 		return
+	}
+	conn.WriteString("OK")
+}
+
+func (s *service) fanoutFlushall(conn redcon.Conn, args []string) {
+	if len(args) > 2 {
+		conn.WriteError("ERR syntax error")
+		return
+	}
+	if len(args) == 2 {
+		mode := strings.ToUpper(args[1])
+		if mode != "ASYNC" && mode != "SYNC" {
+			conn.WriteError("ERR syntax error")
+			return
+		}
+	}
+	for db := 0; db < raft.MaxDBCount; db++ {
+		flushArgs := []string{"flushdb", strconv.Itoa(db)}
+		for _, shard := range s.router.Shards {
+			if _, err := raft.ExecuteWrite(s.nh, s.buildRedisCommand(db, shard.ClusterID, flushArgs)); err != nil {
+				conn.WriteError(err.Error())
+				return
+			}
+		}
 	}
 	conn.WriteString("OK")
 }

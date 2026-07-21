@@ -41,10 +41,9 @@ func ExecuteWrite(nh *dragonboat.NodeHost, cmd RedisCommand) (RedisResponse, err
 }
 
 func raftRead(nh *dragonboat.NodeHost, cmd RedisCommand) (RedisResponse, error) {
-	if useStaleRead {
-		if resp, err := tryStaleRead(nh, cmd); err == nil {
-			return resp, nil
-		}
+	// 默认使用 StaleRead（本地直接读取），避免 Raft ReadIndex 开销
+	if resp, err := tryStaleRead(nh, cmd); err == nil {
+		return resp, nil
 	}
 	return syncRaftRead(nh, cmd)
 }
@@ -78,6 +77,20 @@ func syncRaftRead(nh *dragonboat.NodeHost, cmd RedisCommand) (RedisResponse, err
 }
 
 func raftWrite(nh *dragonboat.NodeHost, cmd RedisCommand) (RedisResponse, error) {
+	// 单节点模式：直接应用命令，跳过 Raft 共识
+	if singleNodeMode {
+		cid := clusterIDFor(cmd)
+		if d := getDiskKV(cid); d != nil {
+			return d.DirectApply(cmd.Args, cmd.DB)
+		}
+	}
+
+	// 多节点模式：使用批量提案器合并并发写入
+	if bp := getBatchProposer(); bp != nil {
+		return bp.Submit(cmd.DB, cmd.Args)
+	}
+
+	// Fallback: 直接 SyncPropose
 	pbcmd := &pb.RedisCommand{
 		Db:   int32(cmd.DB),
 		Args: cmd.Args,
@@ -93,30 +106,32 @@ func raftWrite(nh *dragonboat.NodeHost, cmd RedisCommand) (RedisResponse, error)
 	result, err := nh.SyncPropose(ctx, session, data)
 	cancel()
 
+	if err != nil {
+		return RedisResponse{}, err
+	}
+
 	state := result.Value
 	if state == ResultCodeSuccess {
 		value := result.Data
-		//return Response(value, 0, nil)
-		//conn.WriteBulk(value)
-		//return
+		var response interface{}
+		if len(value) > 0 {
+			response = value
+		}
 		resp := RedisResponse{
 			DB:       0,
 			Code:     0,
 			Type:     0,
 			Error:    nil,
-			Response: value,
+			Response: response,
 		}
 		return resp, nil
-	} else {
-		msg := string(result.Data)
-		if msg == "" && err != nil {
-			msg = err.Error()
-		}
-		if msg == "" {
-			msg = "command failed"
-		}
-		return RedisResponse{}, errors.New(msg)
 	}
+
+	msg := string(result.Data)
+	if msg == "" {
+		msg = "command failed"
+	}
+	return RedisResponse{}, errors.New(msg)
 }
 
 func getbit(bitmap *sync.Map, args []string) (int, error) {

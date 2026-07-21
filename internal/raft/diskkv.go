@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"log/slog"
 	"math/rand"
 	"os"
@@ -254,12 +253,16 @@ func (r *pebbledb) close() {
 func createDB(dbdir string) (*pebbledb, error) {
 	ro := &pebble.IterOptions{}
 	wo := &pebble.WriteOptions{Sync: false}
-	syncwo := &pebble.WriteOptions{Sync: false}
-	cache := pebble.NewCache(0)
+	syncwo := &pebble.WriteOptions{Sync: true}
+	cache := pebble.NewCache(128 << 20) // 128MB block cache for read performance
 	opts := &pebble.Options{
-		MaxManifestFileSize: 1024 * 32,
-		MemTableSize:        1024 * 32,
-		Cache:               cache,
+		MaxManifestFileSize:   128 << 20, // 128MB
+		MemTableSize:          64 << 20,  // 64MB to reduce flush frequency
+		Cache:                 cache,
+		L0CompactionThreshold: 2,
+		L0StopWritesThreshold: 1000,
+		LBaseMaxBytes:         64 << 20, // 64MB
+		MaxOpenFiles:          1000,
 	}
 	if err := os.MkdirAll(dbdir, 0755); err != nil {
 		return nil, err
@@ -348,7 +351,7 @@ func getCurrentDBDirName(dir string) (string, error) {
 			panic(err)
 		}
 	}()
-	data, err := ioutil.ReadAll(f)
+	data, err := io.ReadAll(f)
 	if err != nil {
 		return "", err
 	}
@@ -403,6 +406,36 @@ func init() {
 	readHandlers["lrange"] = func(d *DiskKV, args []string) (RedisResponse, error) {
 		db := (*pebbledb)(atomic.LoadPointer(&d.db))
 		res, err := lrange(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["llen"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := llen(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["exists"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := exists(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["type"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := keytype(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["xlen"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := xlen(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["xrange"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := xrange(d.bitdb, db, args)
+		return RedisResponse{Response: res}, err
+	}
+	readHandlers["xread"] = func(d *DiskKV, args []string) (RedisResponse, error) {
+		db := (*pebbledb)(atomic.LoadPointer(&d.db))
+		res, err := xread(d.bitdb, db, args)
 		return RedisResponse{Response: res}, err
 	}
 	readHandlers["scard"] = func(d *DiskKV, args []string) (RedisResponse, error) {
@@ -588,6 +621,8 @@ func init() {
 	writeHandlers["persist"] = handleKVWriteCommand
 	writeHandlers["incr"] = handleKVWriteCommand
 	writeHandlers["incrby"] = handleKVWriteCommand
+	writeHandlers["decr"] = handleKVWriteCommand
+	writeHandlers["decrby"] = handleKVWriteCommand
 	writeHandlers["lpush"] = handleKVWriteCommand
 	writeHandlers["lpop"] = handleKVWriteCommand
 	writeHandlers["rpush"] = handleKVWriteCommand
@@ -652,15 +687,15 @@ func cleanupNodeDataDir(dir string) error {
 	if err != nil {
 		return err
 	}
-	files, err := ioutil.ReadDir(dir)
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
-	for _, fi := range files {
-		if !fi.IsDir() {
+	for _, entry := range entries {
+		if !entry.IsDir() {
 			continue
 		}
-		toDelete := filepath.Join(dir, fi.Name())
+		toDelete := filepath.Join(dir, entry.Name())
 		if toDelete != dbdir {
 			slog.Debug("removing old db directory", "path", toDelete)
 			if err := os.RemoveAll(toDelete); err != nil {
@@ -677,8 +712,8 @@ type DiskKV struct {
 	lastApplied uint64
 	db          unsafe.Pointer
 	bitdb       *sync.Map
-	closed      bool
-	aborted     bool
+	closed      atomic.Bool
+	aborted     atomic.Bool
 }
 
 func NewDiskKV(clusterID uint64, nodeID uint64) sm.IOnDiskStateMachine {
@@ -762,7 +797,33 @@ func (d *DiskKV) Open(stopc <-chan struct{}) (uint64, error) {
 		return 0, err
 	}
 
+	// 注册实例以支持单节点直接写入模式
+	RegisterDiskKV(d.clusterID, d)
+
 	return appliedIndex, nil
+}
+
+// DirectApply 直接应用写命令，跳过 Raft 共识（仅用于单节点模式）
+func (d *DiskKV) DirectApply(args []string, db int) (RedisResponse, error) {
+	cmdName := strings.ToLower(args[0])
+	kvdb := (*pebbledb)(atomic.LoadPointer(&d.db))
+	if kvdb == nil {
+		return RedisResponse{}, errors.New("db not open")
+	}
+
+	if handler, ok := writeHandlers[cmdName]; ok {
+		resp, err := handler(d.bitdb, kvdb, args)
+		if err != nil {
+			return RedisResponse{}, err
+		}
+		if cmdName == "zadd" || cmdName == "zincrby" {
+			if len(args) >= 2 {
+				NotifyBZPopWaiters(args[1])
+			}
+		}
+		return resp, nil
+	}
+	return RedisResponse{}, fmt.Errorf("ERR unknown write command '%s'", cmdName)
 }
 
 // Update 使用注册表分发写指令
@@ -784,6 +845,14 @@ func (d *DiskKV) Update(ents []sm.Entry) ([]sm.Entry, error) {
 				if data, ok := resp.Response.([]byte); ok {
 					result.Data = data
 				}
+			} else {
+				result.Data = []byte(err.Error())
+			}
+		} else if cmdName == batchProposeCommand {
+			data, err := executeBatchPropose(d.bitdb, db, cmd.Args)
+			if err == nil {
+				result.Value = uint64(ResultCodeSuccess)
+				result.Data = data
 			} else {
 				result.Data = []byte(err.Error())
 			}
@@ -851,18 +920,18 @@ func (d *DiskKV) Sync() error {
 		keyType := v.KeyType
 		switch keyType {
 		case "bitmap":
-
+			// 持有读锁检查时间戳并序列化，避免竞态
+			v.Lock.RLock()
 			synced := v.SyncedAt
 			updated := v.UpdatedAt
 
 			if synced >= updated {
+				v.Lock.RUnlock()
 				return true
 			}
 
 			buf := new(bytes.Buffer)
-			v.Lock.RLock()
-			bit := v.Bitmap
-			bit.WriteTo(buf)
+			v.Bitmap.WriteTo(buf)
 			v.Lock.RUnlock()
 
 			data := buf.Bytes()
@@ -871,7 +940,7 @@ func (d *DiskKV) Sync() error {
 				Type:      pb.KeyType_Bitmap,
 				Value:     []byte(data),
 				ExpireAt:  uint64(0),
-				LeftValue: encodeBitmapTimestamps(v.UpdatedAt, v.UpdatedAt),
+				LeftValue: encodeBitmapTimestamps(updated, updated),
 			}
 
 			s, err := proto.Marshal(obj)
@@ -880,7 +949,6 @@ func (d *DiskKV) Sync() error {
 				return false
 			}
 
-			//if err := wb.Set([]byte(dataKv.Key), []byte(dataKv.Val), db.wo)
 			if err := wb.Set([]byte(keyName), s, nil); err != nil {
 				slog.Error("failed to set value", "key", keyName, "error", err)
 				return false
@@ -913,10 +981,10 @@ type diskKVCtx struct {
 // underlying data. In this example, we use Pebble's snapshot feature to
 // achieve that.
 func (d *DiskKV) PrepareSnapshot() (interface{}, error) {
-	if d.closed {
+	if d.closed.Load() {
 		panic("prepare snapshot called after Close()")
 	}
-	if d.aborted {
+	if d.aborted.Load() {
 		panic("prepare snapshot called after abort")
 	}
 	db := (*pebbledb)(atomic.LoadPointer(&d.db))
@@ -1013,10 +1081,10 @@ func (d *DiskKV) saveToWriter(db *pebbledb,
 // is not suppose to save the latest state.
 func (d *DiskKV) SaveSnapshot(ctx interface{},
 	w io.Writer, done <-chan struct{}) error {
-	if d.closed {
+	if d.closed.Load() {
 		panic("prepare snapshot called after Close()")
 	}
-	if d.aborted {
+	if d.aborted.Load() {
 		panic("prepare snapshot called after abort")
 	}
 	ctxdata := ctx.(*diskKVCtx)
@@ -1035,7 +1103,7 @@ func (d *DiskKV) RecoverFromSnapshot(r io.Reader,
 	done <-chan struct{}) error {
 
 	slog.Info("recovering state machine from snapshot")
-	if d.closed {
+	if d.closed.Load() {
 		panic("recover from snapshot called after Close()")
 	}
 	dir := getNodeDBDirName(d.clusterID, d.nodeID)
@@ -1124,7 +1192,10 @@ func (d *DiskKV) RecoverFromSnapshot(r io.Reader,
 		return err
 	}
 
-	d.bitdb = &sync.Map{}
+	d.bitdb.Range(func(key, _ interface{}) bool {
+		d.bitdb.Delete(key)
+		return true
+	})
 	return restoreBitmaps(d.bitdb, db)
 }
 
@@ -1132,10 +1203,10 @@ func (d *DiskKV) RecoverFromSnapshot(r io.Reader,
 func (d *DiskKV) Close() error {
 	db := (*pebbledb)(atomic.SwapPointer(&d.db, unsafe.Pointer(nil)))
 	if db != nil {
-		d.closed = true
+		d.closed.Store(true)
 		db.close()
 	} else {
-		if d.closed {
+		if d.closed.Load() {
 			panic("close called twice")
 		}
 	}
@@ -1317,6 +1388,14 @@ func handleKVWriteCommand(bitdb *sync.Map, kvdb *pebbledb, args []string) (Redis
 	case "incrby":
 		var val int64
 		val, err = incrby(bitdb, kvdb, args)
+		resp.Response = val
+	case "decr":
+		var val int64
+		val, err = decr(bitdb, kvdb, args)
+		resp.Response = val
+	case "decrby":
+		var val int64
+		val, err = decrby(bitdb, kvdb, args)
 		resp.Response = val
 	default:
 		return resp, fmt.Errorf("ERR unknown write command %s", command)

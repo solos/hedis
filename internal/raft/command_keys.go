@@ -20,8 +20,28 @@ func LogicalKeysForCommand(cmdName string, args []string) ([]string, error) {
 			keys = append(keys, args[i])
 		}
 		return keys, nil
-	case "mget", "del", "sdiff", "sinter", "sunion":
+	case "mget", "del", "exists", "touch", "unlink", "sdiff", "sinter", "sunion":
 		return append([]string(nil), args[1:]...), nil
+	case "rename", "renamenx", "copy", "smove", "brpoplpush":
+		if len(args) < 3 {
+			return nil, nil
+		}
+		if cmdName == "copy" {
+			return []string{args[1], args[2]}, nil
+		}
+		return []string{args[1], args[2]}, nil
+	case "blpop", "brpop":
+		if len(args) < 3 {
+			return nil, nil
+		}
+		return append([]string(nil), args[1:len(args)-1]...), nil
+	case "xreadgroup":
+		return logicalKeysForXReadGroup(args)
+	case "xgroup", "xinfo":
+		if len(args) >= 3 {
+			return []string{args[2]}, nil
+		}
+		return nil, nil
 	case "sdiffstore", "sinterstore", "sunionstore":
 		if len(args) < 3 {
 			return nil, nil
@@ -49,16 +69,13 @@ func LogicalKeysForCommand(cmdName string, args []string) ([]string, error) {
 			return nil, nil
 		}
 		return append([]string(nil), args[1:len(args)-1]...), nil
-	case "smove":
-		if len(args) < 3 {
-			return nil, nil
-		}
-		return []string{args[1], args[2]}, nil
 	case "bitand", "bitor", "bitnot":
 		if len(args) < 3 {
 			return nil, nil
 		}
 		return []string{args[1], args[2]}, nil
+	case "xread":
+		return logicalKeysForXRead(args)
 	case "scan", "flushdb", "dbsize", "keys":
 		return nil, nil
 	case "expire", "ttl", "pttl", "persist":
@@ -71,7 +88,7 @@ func LogicalKeysForCommand(cmdName string, args []string) ([]string, error) {
 // IsDBFanoutCommand is true when the command must aggregate all local shards.
 func IsDBFanoutCommand(cmdName string) bool {
 	switch cmdName {
-	case "scan", "keys", "dbsize", "flushdb":
+	case "scan", "keys", "dbsize", "flushdb", "flushall":
 		return true
 	default:
 		return false
@@ -83,7 +100,9 @@ func IsGlobalCommand(cmdName string) bool {
 	switch cmdName {
 	case "ping", "auth", "select", "nodes", "cluster", "info", "slowlog",
 		"publish", "subscribe", "unsubscribe", "psubscribe", "punsubscribe",
-		"monitor", "multi", "exec", "discard", "quit":
+		"monitor", "multi", "exec", "discard", "quit",
+		"config", "time", "client", "shutdown",
+		"eval", "evalsha", "script":
 		return true
 	default:
 		return false

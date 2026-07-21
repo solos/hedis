@@ -6,6 +6,9 @@ import (
 	"testing"
 
 	"github.com/cockroachdb/pebble"
+	"github.com/golang/protobuf/proto"
+
+	pb "hedis/internal/proto/types"
 )
 
 func TestSetkeyWrongTypeOnHash(t *testing.T) {
@@ -32,7 +35,7 @@ func TestSetkeyWrongTypeOnHash(t *testing.T) {
 	}
 }
 
-func TestMsetWrongTypeOnHash(t *testing.T) {
+func TestMsetOverwritesHash(t *testing.T) {
 	bitdb := &sync.Map{}
 	kvdb, err := createDB(filepath.Join(t.TempDir(), "db"))
 	if err != nil {
@@ -47,12 +50,26 @@ func TestMsetWrongTypeOnHash(t *testing.T) {
 		t.Fatalf("seed subkeys: %v", err)
 	}
 
+	// MSET should overwrite any key type (Redis behavior)
 	err = mset(bitdb, kvdb, []string{"mset", key, "v", "0-other", "ok"})
-	if err == nil || err.Error() != wrongTypeErr {
-		t.Fatalf("mset on hash err=%v, want WRONGTYPE", err)
+	if err != nil {
+		t.Fatalf("mset on hash err=%v, want nil", err)
 	}
-	if _, err := kvdb.lookup([]byte(key + ":h:field")); err == pebble.ErrNotFound {
-		t.Fatal("hash subkey should remain after failed mset")
+	// Hash subkeys should be deleted
+	if _, err := kvdb.lookup([]byte(key + ":h:field")); err != pebble.ErrNotFound {
+		t.Fatal("hash subkey should be deleted after mset")
+	}
+	// New string value should exist
+	val, err := kvdb.lookup([]byte(key))
+	if err != nil {
+		t.Fatalf("lookup key: %v", err)
+	}
+	var obj pb.Value
+	if err := proto.Unmarshal(val, &obj); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if string(obj.Value) != "v" {
+		t.Fatalf("value = %q, want %q", obj.Value, "v")
 	}
 }
 

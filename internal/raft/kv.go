@@ -235,6 +235,108 @@ func hasListMeta(kvdb *pebbledb, key string) bool {
 	return false
 }
 
+func setKeyExists(kvdb *pebbledb, key string) bool {
+	if _, err := kvdb.lookup([]byte(key + ":slen")); err == nil {
+		return true
+	}
+	prefix := []byte(key + ":s:")
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+	iter.SeekGE(prefix)
+	return iter.Valid() && bytes.HasPrefix(iter.Key(), prefix)
+}
+
+func zsetKeyExists(kvdb *pebbledb, key string) bool {
+	if _, err := kvdb.lookup([]byte(key + ":zlen")); err == nil {
+		return true
+	}
+	prefix := []byte(key + ":z:s:")
+	iter := kvdb.db.NewIter(kvdb.ro)
+	defer iter.Close()
+	iter.SeekGE(prefix)
+	return iter.Valid() && bytes.HasPrefix(iter.Key(), prefix)
+}
+
+func streamKeyExists(kvdb *pebbledb, key string) bool {
+	_, err := kvdb.lookup([]byte(key + ":x:meta"))
+	return err == nil
+}
+
+func activeKeyExists(bitdb *sync.Map, kvdb *pebbledb, key string) (bool, error) {
+	if isBitmapKey(bitdb, key) {
+		return true, nil
+	}
+	if _, active, err := lookupActiveString(kvdb, key); err != nil {
+		return false, err
+	} else if active {
+		return true, nil
+	}
+	if hashKeyExists(kvdb, key) {
+		return true, nil
+	}
+	if hasListMeta(kvdb, key) {
+		return true, nil
+	}
+	if setKeyExists(kvdb, key) {
+		return true, nil
+	}
+	if zsetKeyExists(kvdb, key) {
+		return true, nil
+	}
+	if streamKeyExists(kvdb, key) {
+		return true, nil
+	}
+	return false, nil
+}
+
+func detectKeyType(bitdb *sync.Map, kvdb *pebbledb, key string) (string, error) {
+	if isBitmapKey(bitdb, key) {
+		return "string", nil
+	}
+	if _, active, err := lookupActiveString(kvdb, key); err != nil {
+		return "", err
+	} else if active {
+		return "string", nil
+	}
+	if hashKeyExists(kvdb, key) {
+		return "hash", nil
+	}
+	if hasListMeta(kvdb, key) {
+		return "list", nil
+	}
+	if setKeyExists(kvdb, key) {
+		return "set", nil
+	}
+	if zsetKeyExists(kvdb, key) {
+		return "zset", nil
+	}
+	if streamKeyExists(kvdb, key) {
+		return "stream", nil
+	}
+	return "none", nil
+}
+
+func checkListKeyType(bitdb *sync.Map, kvdb *pebbledb, key string) error {
+	if isBitmapKey(bitdb, key) {
+		return wrongTypeError()
+	}
+	if _, active, err := lookupActiveString(kvdb, key); err != nil {
+		return err
+	} else if active {
+		return wrongTypeError()
+	}
+	if hasListMeta(kvdb, key) {
+		return nil
+	}
+	if hashKeyExists(kvdb, key) || setKeyExists(kvdb, key) || zsetKeyExists(kvdb, key) || streamKeyExists(kvdb, key) {
+		return wrongTypeError()
+	}
+	if hasCompositeSubkeys(kvdb, key) {
+		return wrongTypeError()
+	}
+	return nil
+}
+
 func internalKeyOwner(raw string, kvdb *pebbledb) string {
 	if owner, ok := compositeOwnerKey(raw); ok {
 		return owner
@@ -353,7 +455,7 @@ func getkey(bitdb *sync.Map, kvdb *pebbledb, args []string) (RedisResponse, erro
 
 }
 
-func parseSetModifiers(args []string) (expireAt uint64, nx, xx bool, err error) {
+func parseSetModifiers(args []string) (expireAt uint64, nx, xx, keepTTL bool, err error) {
 	now := uint64(time.Now().UnixNano())
 	i := 3
 	for i < len(args) {
@@ -361,65 +463,88 @@ func parseSetModifiers(args []string) (expireAt uint64, nx, xx bool, err error) 
 		switch opt {
 		case "NX":
 			if nx || xx {
-				return 0, false, false, errors.New("ERR syntax error")
+				return 0, false, false, false, errors.New("ERR syntax error")
 			}
 			nx = true
 			i++
 		case "XX":
 			if nx || xx {
-				return 0, false, false, errors.New("ERR syntax error")
+				return 0, false, false, false, errors.New("ERR syntax error")
 			}
 			xx = true
 			i++
 		case "EX":
 			if i+1 >= len(args) {
-				return 0, false, false, errors.New("ERR syntax error")
+				return 0, false, false, false, errors.New("ERR syntax error")
 			}
 			sec, parseErr := strconv.ParseInt(args[i+1], 10, 64)
 			if parseErr != nil || sec < 1 {
-				return 0, false, false, errors.New("ERR value is not an integer or out of range")
+				return 0, false, false, false, errors.New("ERR value is not an integer or out of range")
 			}
 			expireAt = now + uint64(sec)*1_000_000_000
 			i += 2
 		case "PX":
 			if i+1 >= len(args) {
-				return 0, false, false, errors.New("ERR syntax error")
+				return 0, false, false, false, errors.New("ERR syntax error")
 			}
 			ms, parseErr := strconv.ParseInt(args[i+1], 10, 64)
 			if parseErr != nil || ms < 1 {
-				return 0, false, false, errors.New("ERR value is not an integer or out of range")
+				return 0, false, false, false, errors.New("ERR value is not an integer or out of range")
 			}
 			expireAt = now + uint64(ms)*1_000_000
 			i += 2
+		case "EXAT":
+			if i+1 >= len(args) {
+				return 0, false, false, false, errors.New("ERR syntax error")
+			}
+			sec, parseErr := strconv.ParseInt(args[i+1], 10, 64)
+			if parseErr != nil || sec < 1 {
+				return 0, false, false, false, errors.New("ERR value is not an integer or out of range")
+			}
+			expireAt = uint64(sec) * 1_000_000_000
+			i += 2
+		case "PXAT":
+			if i+1 >= len(args) {
+				return 0, false, false, false, errors.New("ERR syntax error")
+			}
+			ms, parseErr := strconv.ParseInt(args[i+1], 10, 64)
+			if parseErr != nil || ms < 1 {
+				return 0, false, false, false, errors.New("ERR value is not an integer or out of range")
+			}
+			expireAt = uint64(ms) * 1_000_000
+			i += 2
+		case "KEEPTTL":
+			keepTTL = true
+			i++
 		default:
-			return 0, false, false, errors.New("ERR syntax error")
+			return 0, false, false, false, errors.New("ERR syntax error")
 		}
 	}
 	if nx && xx {
-		return 0, false, false, errors.New("ERR syntax error")
+		return 0, false, false, false, errors.New("ERR syntax error")
 	}
-	return expireAt, nx, xx, nil
+	return expireAt, nx, xx, keepTTL, nil
 }
 
-func setkeyCanApply(bitdb *sync.Map, kvdb *pebbledb, key string, nx, xx bool) (bool, error) {
+func setkeyCanApply(bitdb *sync.Map, kvdb *pebbledb, key string, nx, xx bool) (canApply bool, isExistingString bool, err error) {
 	if isBitmapKey(bitdb, key) {
-		return false, wrongTypeError()
+		return false, false, wrongTypeError()
 	}
 	if _, active, err := lookupActiveString(kvdb, key); err != nil {
-		return false, err
+		return false, false, err
 	} else if active {
 		if nx {
-			return false, nil
+			return false, true, nil
 		}
-		return true, nil
+		return true, true, nil
 	}
 	if hasCompositeSubkeys(kvdb, key) {
-		return false, wrongTypeError()
+		return false, false, wrongTypeError()
 	}
 	if xx {
-		return false, nil
+		return false, false, nil
 	}
-	return true, nil
+	return true, false, nil
 }
 
 func setkey(bitdb *sync.Map, kvdb *pebbledb, args []string) (bool, error) {
@@ -429,14 +554,24 @@ func setkey(bitdb *sync.Map, kvdb *pebbledb, args []string) (bool, error) {
 
 	key := args[1]
 	value := args[2]
-	expireAt, nx, xx, err := parseSetModifiers(args)
+	expireAt, nx, xx, keepTTL, err := parseSetModifiers(args)
 	if err != nil {
 		return false, err
 	}
 
-	canApply, err := setkeyCanApply(bitdb, kvdb, key, nx, xx)
+	canApply, isExistingString, err := setkeyCanApply(bitdb, kvdb, key, nx, xx)
 	if err != nil || !canApply {
 		return false, err
+	}
+
+	// KEEPTTL: preserve existing TTL
+	if keepTTL && expireAt == 0 {
+		if existing, err := kvdb.lookup([]byte(key)); err == nil {
+			var oldVal pb.Value
+			if proto.Unmarshal(existing, &oldVal) == nil {
+				expireAt = oldVal.ExpireAt
+			}
+		}
 	}
 
 	obj := &pb.Value{Value: []byte(value), ExpireAt: expireAt}
@@ -446,7 +581,12 @@ func setkey(bitdb *sync.Map, kvdb *pebbledb, args []string) (bool, error) {
 	}
 
 	batch := kvdb.db.NewBatch()
-	deleteCompositeSubkeys(batch, key)
+	// Only delete composite subkeys if the key is NOT an existing string.
+	// This avoids 6 expensive DeleteRange operations for the common case
+	// of overwriting a string key or setting a new key.
+	if !isExistingString {
+		deleteCompositeSubkeys(batch, key)
+	}
 	batch.Set([]byte(key), s, nil)
 	if err := kvdb.db.Apply(batch, kvdb.wo); err != nil {
 		slog.Error("failed to set value", "key", key, "error", err)
@@ -460,29 +600,19 @@ func mset(bitdb *sync.Map, kvdb *pebbledb, args []string) error {
 		return errors.New("ERR wrong number of arguments for 'mset' command")
 	}
 
-	for i := 1; i < len(args); i += 2 {
-		key := args[i]
-		if isBitmapKey(bitdb, key) {
-			return wrongTypeError()
-		}
-		if hasCompositeSubkeys(kvdb, key) {
-			return wrongTypeError()
-		}
-	}
-
 	batch := kvdb.db.NewBatch()
 
 	for i := 1; i < len(args); i += 2 {
 		key := args[i]
 		value := args[i+1]
 
-		// 1. 清理 bitdb (Bitmap)
+		// 清理 bitdb (Bitmap) - MSET 覆盖任何类型的键
 		bitdb.Delete(key)
 
 		keyBytes := []byte(key)
 		deleteCompositeSubkeys(batch, key)
 
-		// 2. 写入新的 String 值 (直接覆盖旧的 String/Bitmap 元数据)
+		// 写入新的 String 值 (直接覆盖旧的 String/Bitmap 元数据)
 		obj := &pb.Value{Value: []byte(value), ExpireAt: uint64(0)}
 		s, err := proto.Marshal(obj)
 		if err != nil {
@@ -513,6 +643,64 @@ func incrby(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
 		return 0, errors.New("amount is not number")
 	}
 	return incrStringKey(bitdb, kvdb, args[1], amount)
+}
+
+func decr(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) < 2 {
+		return 0, errors.New("ERR wrong number of arguments for '" + string(args[0]) + "' command")
+	}
+	return incrStringKey(bitdb, kvdb, args[1], -1)
+}
+
+func decrby(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) < 3 {
+		return 0, errors.New("ERR wrong number of arguments for '" + string(args[0]) + "' command")
+	}
+	amount, err := strconv.ParseInt(args[2], 10, 64)
+	if err != nil {
+		return 0, errors.New("amount is not number")
+	}
+	return incrStringKey(bitdb, kvdb, args[1], -amount)
+}
+
+func exists(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) < 2 {
+		return 0, errors.New("ERR wrong number of arguments for 'exists' command")
+	}
+	var count int64
+	for i := 1; i < len(args); i++ {
+		ok, err := activeKeyExists(bitdb, kvdb, args[i])
+		if err != nil {
+			return count, err
+		}
+		if ok {
+			count++
+		}
+	}
+	return count, nil
+}
+
+func keytype(bitdb *sync.Map, kvdb *pebbledb, args []string) (string, error) {
+	if len(args) != 2 {
+		return "", errors.New("ERR wrong number of arguments for 'type' command")
+	}
+	return detectKeyType(bitdb, kvdb, args[1])
+}
+
+func llen(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
+	if len(args) != 2 {
+		return 0, errors.New("ERR wrong number of arguments for 'llen' command")
+	}
+	key := args[1]
+	if err := checkListKeyType(bitdb, kvdb, key); err != nil {
+		return 0, err
+	}
+	lenKey := []byte(key + ":len")
+	if data, err := kvdb.lookup(lenKey); err == nil {
+		val, _ := strconv.ParseInt(string(data), 10, 64)
+		return val, nil
+	}
+	return 0, nil
 }
 
 func deleteOneKey(bitdb *sync.Map, kvdb *pebbledb, key string) error {
@@ -790,7 +978,7 @@ func lpush(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
 	if err := kvdb.db.Apply(batch, kvdb.wo); err != nil {
 		return 0, err
 	}
-
+	NotifyListWaiters(key)
 	return newLen, nil
 }
 
@@ -1464,7 +1652,7 @@ func hscan(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]interface{}, error
 		return nil, errors.New("ERR wrong number of arguments for 'hscan' command")
 	}
 	key := args[1]
-	cursor, err := parseScanCursor(args[2])
+	cursorBytes, err := parseKeyCursor(args[2])
 	if err != nil {
 		return nil, err
 	}
@@ -1474,23 +1662,11 @@ func hscan(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]interface{}, error
 	}
 
 	prefix := []byte(key + ":h:")
-	var items []string
-	iter := kvdb.db.NewIter(kvdb.ro)
-	defer iter.Close()
-	for iter.SeekGE(prefix); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
-		field := string(iter.Key()[len(prefix):])
-		if match != "" {
-			matched, _ := filepath.Match(match, field)
-			if !matched {
-				continue
-			}
-		}
-		value := string(iter.Value())
-		items = append(items, field, value)
-	}
-
-	nextCursor, chunk := paginateStringItems(items, cursor, count)
-	return []interface{}{nextCursor, chunk}, nil
+	nextCursor, items := scanWithPrefix(kvdb.db, kvdb.ro, prefix, cursorBytes, match, count, func(k, v []byte) []string {
+		field := string(k[len(prefix):])
+		return []string{field, string(v)}
+	})
+	return []interface{}{nextCursor, items}, nil
 }
 
 func sscan(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]interface{}, error) {
@@ -1498,7 +1674,7 @@ func sscan(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]interface{}, error
 		return nil, errors.New("ERR wrong number of arguments for 'sscan' command")
 	}
 	key := args[1]
-	cursor, err := parseScanCursor(args[2])
+	cursorBytes, err := parseKeyCursor(args[2])
 	if err != nil {
 		return nil, err
 	}
@@ -1508,22 +1684,11 @@ func sscan(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]interface{}, error
 	}
 
 	prefix := []byte(key + ":s:")
-	var items []string
-	iter := kvdb.db.NewIter(kvdb.ro)
-	defer iter.Close()
-	for iter.SeekGE(prefix); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
-		member := string(iter.Key()[len(prefix):])
-		if match != "" {
-			matched, _ := filepath.Match(match, member)
-			if !matched {
-				continue
-			}
-		}
-		items = append(items, member)
-	}
-
-	nextCursor, chunk := paginateStringItems(items, cursor, count)
-	return []interface{}{nextCursor, chunk}, nil
+	nextCursor, items := scanWithPrefix(kvdb.db, kvdb.ro, prefix, cursorBytes, match, count, func(k, v []byte) []string {
+		member := string(k[len(prefix):])
+		return []string{member}
+	})
+	return []interface{}{nextCursor, items}, nil
 }
 
 func hkeys(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]string, error) {
@@ -2471,7 +2636,7 @@ func zscan(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]interface{}, error
 		return nil, errors.New("ERR wrong number of arguments for 'zscan' command")
 	}
 	key := args[1]
-	cursor, err := parseScanCursor(args[2])
+	cursorBytes, err := parseKeyCursor(args[2])
 	if err != nil {
 		return nil, err
 	}
@@ -2481,23 +2646,12 @@ func zscan(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]interface{}, error
 	}
 
 	prefix := []byte(key + ":z:s:")
-	var items []string
-	iter := kvdb.db.NewIter(kvdb.ro)
-	defer iter.Close()
-	for iter.SeekGE(prefix); iter.Valid() && bytes.HasPrefix(iter.Key(), prefix); iter.Next() {
-		score := decodeScore(iter.Key()[len(prefix) : len(prefix)+8])
-		member := string(iter.Key()[len(prefix)+9:])
-		if match != "" {
-			matched, _ := filepath.Match(match, member)
-			if !matched {
-				continue
-			}
-		}
-		items = append(items, member, strconv.FormatFloat(score, 'f', -1, 64))
-	}
-
-	nextCursor, chunk := paginateStringItems(items, cursor, count)
-	return []interface{}{nextCursor, chunk}, nil
+	nextCursor, items := scanWithPrefix(kvdb.db, kvdb.ro, prefix, cursorBytes, match, count, func(k, v []byte) []string {
+		score := decodeScore(k[len(prefix) : len(prefix)+8])
+		member := string(k[len(prefix)+9:])
+		return []string{member, strconv.FormatFloat(score, 'f', -1, 64)}
+	})
+	return []interface{}{nextCursor, items}, nil
 }
 
 func zpopmin(bitdb *sync.Map, kvdb *pebbledb, args []string) ([]string, error) {
@@ -2738,6 +2892,10 @@ func rpush(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
 	batch := kvdb.db.NewBatch()
 	tail := currentHead + currentLen
 
+	if currentLen == 0 {
+		batch.Set(headKey, []byte("0"), nil)
+	}
+
 	for _, val := range values {
 		elemKey := []byte(fmt.Sprintf("%s:%d", key, tail))
 		batch.Set(elemKey, []byte(val), nil)
@@ -2751,7 +2909,7 @@ func rpush(bitdb *sync.Map, kvdb *pebbledb, args []string) (int64, error) {
 	if err := kvdb.db.Apply(batch, kvdb.wo); err != nil {
 		return 0, err
 	}
-
+	NotifyListWaiters(key)
 	return newLen, nil
 }
 

@@ -143,12 +143,8 @@ func setupCompatServer(opts testServerOptions) (addr string, cleanup func(), err
 			}
 			srv.Send(conn, args, defSendOpts)
 		}, func(conn redcon.Conn) bool {
-			conn.SetContext(map[string]interface{}{
-				"db":     uint32(0),
-				"authed": !auth.NeedAuth,
-			})
-			return true
-		}, nil)
+			return srv.onConnOpened(conn)
+		}, srv.onConnClosed)
 	}()
 
 	deadline := time.Now().Add(5 * time.Second)

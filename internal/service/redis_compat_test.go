@@ -360,6 +360,52 @@ func TestRedisCompatWrongType(t *testing.T) {
 	}
 }
 
+func TestRedisCompatMetaCommands(t *testing.T) {
+	rdb := compatClient(t)
+	defer rdb.Close()
+	ctx := context.Background()
+
+	strKey := compatKey("meta", "s")
+	listKey := compatKey("meta", "l")
+
+	if n, err := rdb.Exists(ctx, strKey).Result(); err != nil || n != 0 {
+		t.Fatalf("exists missing = %d err=%v", n, err)
+	}
+	if err := rdb.Set(ctx, strKey, "10", 0).Err(); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := rdb.Exists(ctx, strKey, compatKey("meta", "missing")).Result(); err != nil || n != 1 {
+		t.Fatalf("exists = %d err=%v", n, err)
+	}
+	if typ, err := rdb.Type(ctx, strKey).Result(); err != nil || typ != "string" {
+		t.Fatalf("type = %q err=%v", typ, err)
+	}
+
+	n, err := rdb.Decr(ctx, strKey).Result()
+	if err != nil || n != 9 {
+		t.Fatalf("decr = %d err=%v", n, err)
+	}
+	n, err = rdb.DecrBy(ctx, strKey, 4).Result()
+	if err != nil || n != 5 {
+		t.Fatalf("decrby = %d err=%v", n, err)
+	}
+
+	if err := rdb.LPush(ctx, listKey, "a", "b").Err(); err != nil {
+		t.Fatal(err)
+	}
+	length, err := rdb.LLen(ctx, listKey).Result()
+	if err != nil || length != 2 {
+		t.Fatalf("llen = %d err=%v", length, err)
+	}
+	if typ, err := rdb.Type(ctx, listKey).Result(); err != nil || typ != "list" {
+		t.Fatalf("type list = %q err=%v", typ, err)
+	}
+
+	if err := rdb.Del(ctx, strKey, listKey).Err(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRedisCompatPingSelect(t *testing.T) {
 	rdb := compatClient(t)
 	defer rdb.Close()

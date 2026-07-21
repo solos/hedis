@@ -110,10 +110,53 @@ func PrefixCommandKeys(cmdName string, args []string, db int) {
 		for i := 1; i < len(args); i++ {
 			args[i] = GenKey(args[i], db)
 		}
+	case "exists":
+		for i := 1; i < len(args); i++ {
+			args[i] = GenKey(args[i], db)
+		}
+	case "touch", "unlink":
+		for i := 1; i < len(args); i++ {
+			args[i] = GenKey(args[i], db)
+		}
+	case "rename", "renamenx":
+		if len(args) >= 3 {
+			args[1] = GenKey(args[1], db)
+			args[2] = GenKey(args[2], db)
+		}
+	case "copy":
+		if len(args) >= 3 {
+			args[1] = GenKey(args[1], db)
+			args[2] = GenKey(args[2], db)
+		}
+	case "brpoplpush":
+		if len(args) >= 3 {
+			args[1] = GenKey(args[1], db)
+			args[2] = GenKey(args[2], db)
+		}
+	case "blpop", "brpop":
+		for i := 1; i < len(args)-1; i++ {
+			args[i] = GenKey(args[i], db)
+		}
+	case "xreadgroup":
+		_ = prefixXReadGroupKeys(args, db)
+	case "xgroup":
+		if len(args) >= 3 {
+			args[2] = GenKey(args[2], db)
+		}
+	case "xinfo":
+		if len(args) >= 3 {
+			args[len(args)-1] = GenKey(args[len(args)-1], db)
+		}
+	case "xdel", "xtrim", "xack":
+		if len(args) >= 2 {
+			args[1] = GenKey(args[1], db)
+		}
 	case "del":
 		for i := 1; i < len(args); i++ {
 			args[i] = GenKey(args[i], db)
 		}
+	case "xread":
+		_ = prefixXReadKeys(args, db)
 	case "sdiff", "sinter", "sunion":
 		for i := 1; i < len(args); i++ {
 			args[i] = GenKey(args[i], db)
@@ -138,7 +181,7 @@ func PrefixCommandKeys(cmdName string, args []string, db int) {
 				}
 			}
 		}
-	case "scan", "flushdb", "dbsize":
+	case "scan", "flushdb", "dbsize", "eval", "evalsha", "script", "randomkey":
 		return
 	case "bzpopmin", "bzpopmax":
 		for i := 1; i < len(args)-1; i++ {

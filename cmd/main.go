@@ -26,13 +26,6 @@ func main() {
 
 	auth.Init()
 
-	ch := make(chan os.Signal, 1)
-	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
-	go func() {
-		<-ch
-		os.Exit(0)
-	}()
-
 	nodeID := flag.Int("nodeid", 1, "NodeID to use")
 	clusterID := flag.Uint64("cluster-id", 128, "Dragonboat cluster ID")
 	addr := flag.String("addr", "", "Nodehost address")
@@ -45,7 +38,15 @@ func main() {
 	flag.Parse()
 
 	addresses := strings.Split(*addr, ",")
-	service.Init(uint64(*nodeID), *clusterID, *join, addresses, *redisAddr, *shardRedisAddrs, *openReads, *allowKeys, *shards)
+	nh := service.Init(uint64(*nodeID), *clusterID, *join, addresses, *redisAddr, *shardRedisAddrs, *openReads, *allowKeys, *shards)
 
-	select {}
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
+	<-ch
+
+	slog.Info("shutting down gracefully...")
+	if nh != nil {
+		nh.Stop()
+	}
+	slog.Info("shutdown complete")
 }

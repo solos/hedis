@@ -76,7 +76,7 @@ func (s *service) handleExec(conn redcon.Conn, db int) {
 		cmdArgs := append([]string(nil), args...)
 		cmdName := strings.ToLower(cmdArgs[0])
 		switch cmdName {
-		case "ping", "auth", "select", "nodes", "cluster", "scan", "info", "slowlog":
+		case "ping", "auth", "select", "nodes", "cluster", "scan", "info", "slowlog", "eval", "evalsha", "script":
 		default:
 			raft.PrefixCommandKeys(cmdName, cmdArgs, db)
 		}
@@ -146,10 +146,12 @@ func (s *service) dispatchCommand(conn redcon.Conn, db int, args []string, inExe
 		args = []string{"flushdb", strconv.Itoa(db)}
 	} else if cmdName == "dbsize" {
 		args = []string{"dbsize", strconv.Itoa(db)}
+	} else if cmdName == "randomkey" {
+		args = []string{"randomkey", strconv.Itoa(db)}
 	}
 
 	switch cmdName {
-	case "ping", "auth", "select", "nodes", "cluster", "scan", "info", "slowlog":
+	case "ping", "auth", "select", "nodes", "cluster", "scan", "info", "slowlog", "eval", "evalsha", "script":
 	default:
 		raft.PrefixCommandKeys(cmdName, args, db)
 	}
@@ -161,6 +163,12 @@ func (s *service) dispatchCommand(conn redcon.Conn, db int, args []string, inExe
 	switch cmdName {
 	case "info":
 		s.handleInfo(conn, args)
+	case "config":
+		s.handleConfig(conn, args)
+	case "time":
+		s.handleTime(conn)
+	case "client":
+		s.handleClient(conn, db, args)
 	case "slowlog":
 		s.handleSlowlog(conn, args)
 	case "publish":

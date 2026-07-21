@@ -183,6 +183,15 @@ func writeResponseBulkStringOrNull(conn redcon.Conn, result RedisResponse) {
 	conn.WriteBulkString(s)
 }
 
+func writeResponseString(conn redcon.Conn, result RedisResponse) {
+	s, err := raftValueString(result)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	conn.WriteBulkString(s)
+}
+
 func writeNullableInt64(conn redcon.Conn, result RedisResponse) {
 	if result.Response == nil {
 		conn.WriteNull()
@@ -490,9 +499,24 @@ func Cluster(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand
 		ClusterSlots(nh, conn, db, cmd)
 	case "keyslot":
 		ClusterKeyslot(nh, conn, db, cmd)
+	case "info":
+		ClusterInfo(nh, conn, db, cmd)
+	case "myid":
+		ClusterMyID(nh, conn, db, cmd)
 	default:
 		conn.WriteError(fmt.Sprintf("ERR unknown cluster subcommand '%s'", subCommand))
 	}
+}
+
+func ClusterInfo(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	numShards := len(ActiveShardAdvertises())
+	info := fmt.Sprintf("cluster_enabled:1\r\ncluster_state:ok\r\ncluster_slots_assigned:%d\r\ncluster_slots_ok:%d\r\ncluster_known_nodes:1\r\ncluster_size:%d\r\n",
+		ClusterSlotCount(), ClusterSlotCount(), numShards)
+	conn.WriteBulkString(info)
+}
+
+func ClusterMyID(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	conn.WriteBulkString(redisAdvertiseAddr)
 }
 
 func ClusterSlots(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
@@ -1165,6 +1189,69 @@ func Incrby(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand)
 	writeRaftInt64(conn, result)
 }
 
+func Decr(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	args := cmd.Args
+	if len(args) < 2 {
+		err := errors.New("ERR wrong number of arguments for '" + string(args[0]) + "' command")
+		conn.WriteError(err.Error())
+		return
+	}
+
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	writeRaftInt64(conn, result)
+}
+
+func Decrby(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	args := cmd.Args
+	if len(args) < 3 {
+		err := errors.New("ERR wrong number of arguments for '" + string(args[0]) + "' command")
+		conn.WriteError(err.Error())
+		return
+	}
+	if _, err := strconv.ParseInt(args[2], 10, 64); err != nil {
+		conn.WriteError("amount is not number")
+		return
+	}
+
+	result, err := raftWrite(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	writeRaftInt64(conn, result)
+}
+
+func Exists(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	writeResponseInt64(conn, result)
+}
+
+func Type(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	writeResponseString(conn, result)
+}
+
+func Llen(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	writeResponseInt64(conn, result)
+}
+
 func Zadd(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
 	result, err := raftWrite(nh, cmd)
 	if err != nil {
@@ -1479,6 +1566,76 @@ func Zrem(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
 		return
 	}
 	writeRaftInt64OrZero(conn, result)
+}
+
+func writeStreamMessages(conn redcon.Conn, msgs []StreamMessage) {
+	conn.WriteArray(len(msgs))
+	for _, msg := range msgs {
+		conn.WriteArray(2)
+		conn.WriteBulkString(msg.ID)
+		conn.WriteArray(len(msg.Fields))
+		for _, field := range msg.Fields {
+			conn.WriteBulkString(field)
+		}
+	}
+}
+
+func writeXRangeResult(conn redcon.Conn, result RedisResponse) {
+	msgs, ok := result.Response.([]StreamMessage)
+	if !ok {
+		if result.Response == nil {
+			conn.WriteArray(0)
+			return
+		}
+		conn.WriteError(invalidResponseErr)
+		return
+	}
+	writeStreamMessages(conn, msgs)
+}
+
+func writeXReadResult(conn redcon.Conn, db int, result RedisResponse) {
+	reply, ok := result.Response.(StreamReadReply)
+	if !ok {
+		if result.Response == nil {
+			conn.WriteArray(0)
+			return
+		}
+		conn.WriteError(invalidResponseErr)
+		return
+	}
+	conn.WriteArray(len(reply))
+	for _, sk := range reply {
+		conn.WriteArray(2)
+		conn.WriteBulkString(DisplayKey(sk.Key, db))
+		writeStreamMessages(conn, sk.Messages)
+	}
+}
+
+func Xlen(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	writeResponseInt64(conn, result)
+}
+
+func Xrange(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	writeXRangeResult(conn, result)
+}
+
+func Xread(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
+	result, err := raftRead(nh, cmd)
+	if err != nil {
+		conn.WriteError(err.Error())
+		return
+	}
+	writeXReadResult(conn, db, result)
 }
 
 func Xadd(nh *dragonboat.NodeHost, conn redcon.Conn, db int, cmd RedisCommand) {
